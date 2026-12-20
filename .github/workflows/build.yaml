@@ -1,4 +1,4 @@
-name: Build Multi-Arch HAOS Add-on
+name: Test & Build Multi-Arch HAOS Add-on
 
 on:
   push:
@@ -12,7 +12,23 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc libc6-dev xvfb python3-websocket python3-paho-mqtt
+
+      - name: Run unit and E2E Chromium tests
+        run: python3 -m unittest discover -s tests -v
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
