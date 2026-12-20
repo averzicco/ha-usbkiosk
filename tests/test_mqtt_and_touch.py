@@ -29,7 +29,10 @@ class TestMqttAndTouch(unittest.TestCase):
     def test_find_touch_prefers_sis_hid(self) -> None:
         with patch.object(Path, "read_text", return_value=SAMPLE_INPUT_DEVICES):
             found = touch.find_touch_event_device()
-        self.assertEqual(found, ("/dev/input/event1", "MultimediaLink Inc. SiS HID Touch Controller"))
+        self.assertEqual(
+            found,
+            ("/dev/input/event1", "MultimediaLink Inc. SiS HID Touch Controller", 0x266E, 0x0110),
+        )
 
     def test_mqtt_discovery_and_commands(self) -> None:
         screen_cb = MagicMock()

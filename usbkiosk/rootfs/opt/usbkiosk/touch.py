@@ -1,4 +1,9 @@
-"""Hotplug-aware Linux evdev touchscreen forwarder into Xvfb via XTest."""
+"""Hotplug-aware touchscreen forwarder into Xvfb via XTest.
+
+Tries Linux evdev (/dev/input/event*) first; if blocked by container cgroups
+(e.g. HAOS with Protection Mode enabled), automatically falls back to reading
+the USB HID touchscreen directly via libusb-1.0.
+"""
 from __future__ import annotations
 
 import ctypes
@@ -15,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from drivers.base import DisplayDriver
+from usb_hid_touch import DEFAULT_TOUCH_DEVICES, UsbHidTouchDevice
 
 LOG = logging.getLogger("usbkiosk.touch")
 
@@ -26,8 +32,11 @@ EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
 BTN_TOUCH = 0x14A
 
 
-def find_touch_event_device() -> tuple[str, str] | None:
-    """Find SiS HID Touch Controller first, else any multitouch / BTN_TOUCH device."""
+def find_touch_event_device() -> tuple[str, str, int | None, int | None] | None:
+    """Find SiS HID Touch Controller first, else any multitouch / BTN_TOUCH device.
+
+    Returns (event_path, name, vid, pid) or None.
+    """
     try:
         text = Path("/proc/bus/input/devices").read_text()
     except OSError:
@@ -40,11 +49,14 @@ def find_touch_event_device() -> tuple[str, str] | None:
             continue
         nm = re.search(r'N: Name="([^"]+)"', block)
         dev_name = nm.group(1) if nm else "unknown"
+        vm = re.search(r"Vendor=([0-9a-fA-F]{4})\s+Product=([0-9a-fA-F]{4})", block)
+        vid = int(vm.group(1), 16) if vm else None
+        pid = int(vm.group(2), 16) if vm else None
         path = f"/dev/input/{m.group(1)}"
-        if "SiS HID Touch" in block or ("Vendor=266e" in block and "Product=0110" in block):
-            return path, dev_name
+        if "SiS HID Touch" in block or (vid == 0x266E and pid == 0x0110):
+            return path, dev_name, vid, pid
         if fallback is None and ("Touch" in block or "PROP=2" in block):
-            fallback = (path, dev_name)
+            fallback = (path, dev_name, vid, pid)
     return fallback
 
 
@@ -93,30 +105,97 @@ class TouchForwarder:
             last_err = None
             while not self._stop.is_set():
                 found = find_touch_event_device()
-                if not found:
-                    time.sleep(2.0)
-                    continue
-                dev_path, dev_name = found
-                if not os.path.exists(dev_path):
-                    time.sleep(2.0)
-                    continue
-                err = self._serve_device(dev_path, dev_name, dpy, x11, xtst)
-                if err:
-                    if err != last_err:
-                        LOG.warning(
-                            "Could not open %s (%s): %s (ensure Protection Mode is OFF)",
-                            dev_path, dev_name, err,
-                        )
-                        last_err = err
-                    time.sleep(5.0)
-                else:
-                    last_err = None
-                    if not self._stop.is_set():
-                        time.sleep(1.0)
+                usb_candidates: list[tuple[int, int]] = []
+
+                if found:
+                    dev_path, dev_name, vid, pid = found
+                    if vid is not None and pid is not None:
+                        usb_candidates.append((vid, pid))
+                    if os.path.exists(dev_path):
+                        err = self._serve_evdev(dev_path, dev_name, dpy, x11, xtst)
+                        if err is None:
+                            last_err = None
+                            if not self._stop.is_set():
+                                time.sleep(1.0)
+                            continue
+                        if err != last_err:
+                            LOG.info(
+                                "Cannot open %s (%s): %s — trying pure-userspace libusb HID touch",
+                                dev_path, dev_name, err,
+                            )
+                            last_err = err
+
+                for pair in DEFAULT_TOUCH_DEVICES:
+                    if pair not in usb_candidates:
+                        usb_candidates.append(pair)
+
+                served_usb = False
+                for vid, pid in usb_candidates:
+                    if self._stop.is_set():
+                        break
+                    if self._serve_usb_hid(vid, pid, dpy, x11, xtst):
+                        served_usb = True
+                        last_err = None
+                        break
+
+                if not self._stop.is_set():
+                    time.sleep(1.0 if served_usb else 3.0)
         finally:
             x11.XCloseDisplay(dpy)
 
-    def _serve_device(self, dev_path: str, dev_name: str, dpy, x11, xtst) -> str | None:
+    def _serve_usb_hid(self, vid: int, pid: int, dpy, x11, xtst) -> bool:
+        dev = UsbHidTouchDevice(vid, pid)
+        if not dev.open():
+            return False
+
+        try:
+            layout = dev.layout
+            assert layout is not None
+            min_x = layout.x.logical_min
+            max_x = layout.x.logical_max if layout.x.logical_max > min_x else 4095
+            min_y = layout.y.logical_min
+            max_y = layout.y.logical_max if layout.y.logical_max > min_y else 4095
+
+            touch_down = False
+            swallow_until_up = False
+
+            while not self._stop.is_set():
+                try:
+                    ev = dev.read_event(timeout_ms=200)
+                except OSError as e:
+                    LOG.warning("USB HID touch %04x:%04x disconnected: %s", vid, pid, e)
+                    break
+                if ev is None:
+                    continue
+
+                tip, raw_x, raw_y = ev
+                self._on_activity()
+                w = self._driver.width
+                h = self._driver.height
+                cur_x = max(0, min(w - 1, int((raw_x - min_x) * (w - 1) / (max_x - min_x))))
+                cur_y = max(0, min(h - 1, int((raw_y - min_y) * (h - 1) / (max_y - min_y))))
+
+                if self._driver.blanked:
+                    if tip:
+                        self._on_wake()
+                        swallow_until_up = True
+                    continue
+
+                if swallow_until_up:
+                    if not tip:
+                        swallow_until_up = False
+                    continue
+
+                xtst.XTestFakeMotionEvent(dpy, -1, cur_x, cur_y, 0)
+                if tip != touch_down:
+                    touch_down = tip
+                    xtst.XTestFakeButtonEvent(dpy, 1, 1 if touch_down else 0, 0)
+                x11.XFlush(dpy)
+        finally:
+            dev.close()
+        return True
+
+    def _serve_evdev(self, dev_path: str, dev_name: str, dpy, x11, xtst) -> str | None:
         try:
             fd = os.open(dev_path, os.O_RDONLY | os.O_NONBLOCK)
         except OSError as e:
@@ -214,3 +293,4 @@ class TouchForwarder:
             except OSError:
                 pass
             os.close(fd)
+        return None

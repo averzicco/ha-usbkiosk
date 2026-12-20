@@ -1,0 +1,308 @@
+"""Pure-userspace USB HID touchscreen reader via libusb-1.0.
+
+Used automatically when /dev/input/event* is blocked by container cgroups
+(e.g. Home Assistant OS with Protection Mode enabled). Parses the standard
+USB HID Digitizer Report Descriptor to locate Tip Switch (0x0D:0x42),
+X (0x01:0x30), and Y (0x01:0x31) — works on SiS HID Touch (266e:0110) and
+other standard Windows Touch Digitizer USB HID panels.
+"""
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import logging
+import struct
+from dataclasses import dataclass
+
+LOG = logging.getLogger("usbkiosk.usb_hid_touch")
+
+DEFAULT_TOUCH_DEVICES: list[tuple[int, int]] = [
+    (0x266E, 0x0110),  # MultimediaLink / SiS HID Touch Controller (MIMO VUE HD)
+]
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    bit_offset: int
+    bit_size: int
+    logical_min: int
+    logical_max: int
+
+
+@dataclass(frozen=True)
+class TouchReportLayout:
+    report_id: int  # 0 if no report ID byte precedes the payload
+    tip: FieldSpec
+    x: FieldSpec
+    y: FieldSpec
+
+
+def _signed_val(raw: bytes) -> int:
+    if not raw:
+        return 0
+    return int.from_bytes(raw, "little", signed=True)
+
+
+def _unsigned_val(raw: bytes) -> int:
+    if not raw:
+        return 0
+    return int.from_bytes(raw, "little", signed=False)
+
+
+def parse_hid_touch_descriptor(desc: bytes) -> TouchReportLayout | None:
+    """Parse a USB HID Report Descriptor and return the first contact's layout."""
+    usage_page = 0
+    logical_min = 0
+    logical_max = 0
+    report_size = 0
+    report_count = 0
+    report_id = 0
+    stack: list[tuple[int, int, int, int, int, int]] = []
+
+    usages: list[tuple[int, int]] = []
+    usage_min: tuple[int, int] | None = None
+    usage_max: tuple[int, int] | None = None
+
+    # Track bit offset per report_id (excluding the 1-byte report_id prefix)
+    bit_offsets: dict[int, int] = {}
+    # Collected first-contact fields per report_id
+    fields_by_report: dict[int, dict[str, FieldSpec]] = {}
+
+    i = 0
+    n = len(desc)
+    while i < n:
+        b = desc[i]
+        i += 1
+        if b == 0xFE:  # Long item
+            if i + 1 >= n:
+                break
+            data_len = desc[i]
+            i += 2 + data_len
+            continue
+
+        size = b & 0x03
+        if size == 3:
+            size = 4
+        item_type = (b >> 2) & 0x03
+        tag = (b >> 4) & 0x0F
+        if i + size > n:
+            break
+        raw = desc[i:i + size]
+        i += size
+
+        if item_type == 1:  # Global
+            if tag == 0:
+                usage_page = _unsigned_val(raw)
+            elif tag == 1:
+                logical_min = _signed_val(raw)
+            elif tag == 2:
+                logical_max = _unsigned_val(raw) if logical_min >= 0 else _signed_val(raw)
+            elif tag == 7:
+                report_size = _unsigned_val(raw)
+            elif tag == 8:
+                report_id = _unsigned_val(raw)
+            elif tag == 9:
+                report_count = _unsigned_val(raw)
+            elif tag == 10:
+                stack.append((usage_page, logical_min, logical_max, report_size, report_count, report_id))
+            elif tag == 11 and stack:
+                usage_page, logical_min, logical_max, report_size, report_count, report_id = stack.pop()
+        elif item_type == 2:  # Local
+            if tag == 0:
+                if size == 4:
+                    u = _unsigned_val(raw)
+                    usages.append(((u >> 16) & 0xFFFF, u & 0xFFFF))
+                else:
+                    usages.append((usage_page, _unsigned_val(raw)))
+            elif tag == 1:
+                u = _unsigned_val(raw)
+                usage_min = ((u >> 16) & 0xFFFF, u & 0xFFFF) if size == 4 else (usage_page, u)
+            elif tag == 2:
+                u = _unsigned_val(raw)
+                usage_max = ((u >> 16) & 0xFFFF, u & 0xFFFF) if size == 4 else (usage_page, u)
+        elif item_type == 0:  # Main
+            if tag == 8:  # Input
+                flags = _unsigned_val(raw)
+                is_const = bool(flags & 0x01)
+                cur_bit = bit_offsets.get(report_id, 0)
+
+                expanded: list[tuple[int, int]] = []
+                if usages:
+                    expanded = list(usages)
+                elif usage_min is not None and usage_max is not None and usage_min[0] == usage_max[0]:
+                    expanded = [(usage_min[0], u) for u in range(usage_min[1], usage_max[1] + 1)]
+
+                if not is_const and report_size > 0 and report_count > 0:
+                    rep_fields = fields_by_report.setdefault(report_id, {})
+                    for idx in range(report_count):
+                        if expanded:
+                            u_pair = expanded[idx] if idx < len(expanded) else expanded[-1]
+                        else:
+                            u_pair = (0, 0)
+                        f_bit = cur_bit + idx * report_size
+                        if u_pair == (0x0D, 0x42) and "tip" not in rep_fields:
+                            rep_fields["tip"] = FieldSpec(f_bit, report_size, logical_min, logical_max)
+                        elif u_pair == (0x01, 0x30) and "x" not in rep_fields:
+                            rep_fields["x"] = FieldSpec(f_bit, report_size, logical_min, logical_max)
+                        elif u_pair == (0x01, 0x31) and "y" not in rep_fields:
+                            rep_fields["y"] = FieldSpec(f_bit, report_size, logical_min, logical_max)
+
+                bit_offsets[report_id] = cur_bit + report_size * report_count
+
+            # Main items always reset local state
+            usages.clear()
+            usage_min = None
+            usage_max = None
+
+    for rid, rfields in fields_by_report.items():
+        if "tip" in rfields and "x" in rfields and "y" in rfields:
+            return TouchReportLayout(
+                report_id=rid,
+                tip=rfields["tip"],
+                x=rfields["x"],
+                y=rfields["y"],
+            )
+    return None
+
+
+def extract_bits(payload: bytes, bit_offset: int, bit_size: int) -> int:
+    """Extract an unsigned little-endian bitfield from payload."""
+    byte_off = bit_offset // 8
+    bit_shift = bit_offset % 8
+    need_bytes = (bit_shift + bit_size + 7) // 8
+    if byte_off + need_bytes > len(payload):
+        return 0
+    val = int.from_bytes(payload[byte_off:byte_off + need_bytes], "little", signed=False)
+    return (val >> bit_shift) & ((1 << bit_size) - 1)
+
+
+def decode_touch_packet(layout: TouchReportLayout, data: bytes) -> tuple[bool, int, int] | None:
+    """Decode raw USB HID interrupt packet into (tip_down, raw_x, raw_y) or None."""
+    if not data:
+        return None
+    if layout.report_id != 0:
+        if data[0] != layout.report_id:
+            return None
+        payload = data[1:]
+    else:
+        payload = data
+    tip = extract_bits(payload, layout.tip.bit_offset, layout.tip.bit_size) != 0
+    raw_x = extract_bits(payload, layout.x.bit_offset, layout.x.bit_size)
+    raw_y = extract_bits(payload, layout.y.bit_offset, layout.y.bit_size)
+    return tip, raw_x, raw_y
+
+
+class UsbHidTouchDevice:
+    """Reads touch reports directly from a USB HID touchscreen over libusb-1.0."""
+
+    def __init__(self, vid: int, pid: int):
+        self.vid = vid
+        self.pid = pid
+        lib_path = ctypes.util.find_library("usb-1.0")
+        if not lib_path:
+            raise RuntimeError("libusb-1.0 not found")
+        self._u = ctypes.CDLL(lib_path)
+        self._setup_signatures()
+        self._ctx = ctypes.c_void_p()
+        self._handle = None
+        self.layout: TouchReportLayout | None = None
+        self.ep_in: int = 0x81
+        self.max_pkt: int = 64
+
+    def _setup_signatures(self) -> None:
+        u = self._u
+        u.libusb_init.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+        u.libusb_open_device_with_vid_pid.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16
+        ]
+        u.libusb_open_device_with_vid_pid.restype = ctypes.c_void_p
+        u.libusb_kernel_driver_active.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u.libusb_detach_kernel_driver.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u.libusb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u.libusb_release_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u.libusb_control_transfer.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint8, ctypes.c_uint8,
+            ctypes.c_uint16, ctypes.c_uint16, ctypes.c_char_p,
+            ctypes.c_uint16, ctypes.c_uint,
+        ]
+        u.libusb_interrupt_transfer.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint8, ctypes.c_char_p,
+            ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.c_uint,
+        ]
+        u.libusb_close.argtypes = [ctypes.c_void_p]
+        u.libusb_exit.argtypes = [ctypes.c_void_p]
+
+    def open(self) -> bool:
+        self.close()
+        if self._u.libusb_init(ctypes.byref(self._ctx)) != 0:
+            return False
+        handle = self._u.libusb_open_device_with_vid_pid(self._ctx, self.vid, self.pid)
+        if not handle:
+            self._u.libusb_exit(self._ctx)
+            self._ctx = ctypes.c_void_p()
+            return False
+        self._handle = handle
+
+        if self._u.libusb_kernel_driver_active(handle, 0) == 1:
+            rc = self._u.libusb_detach_kernel_driver(handle, 0)
+            if rc != 0:
+                LOG.warning("Could not detach kernel HID driver on %04x:%04x: rc=%d", self.vid, self.pid, rc)
+                self.close()
+                return False
+
+        if self._u.libusb_claim_interface(handle, 0) != 0:
+            LOG.warning("Could not claim interface 0 on %04x:%04x", self.vid, self.pid)
+            self.close()
+            return False
+
+        # Fetch HID Report Descriptor via GET_DESCRIPTOR (0x2200)
+        desc_buf = ctypes.create_string_buffer(2048)
+        n = self._u.libusb_control_transfer(
+            handle, 0x81, 0x06, 0x2200, 0, desc_buf, 2048, 1000
+        )
+        if n <= 0:
+            LOG.warning("Failed to read HID report descriptor from %04x:%04x (rc=%d)", self.vid, self.pid, n)
+            self.close()
+            return False
+
+        layout = parse_hid_touch_descriptor(desc_buf.raw[:n])
+        if not layout:
+            LOG.warning("Could not find touch fields in HID descriptor (%d bytes) for %04x:%04x", n, self.vid, self.pid)
+            self.close()
+            return False
+
+        self.layout = layout
+        LOG.info(
+            "Opened USB HID touch %04x:%04x directly via libusb (report_id=%d, X=[%d..%d], Y=[%d..%d])",
+            self.vid, self.pid, layout.report_id,
+            layout.x.logical_min, layout.x.logical_max,
+            layout.y.logical_min, layout.y.logical_max,
+        )
+        return True
+
+    def read_event(self, timeout_ms: int = 200) -> tuple[bool, int, int] | None:
+        """Read next touch event. Raises OSError on disconnect; returns None on timeout."""
+        if not self._handle or not self.layout:
+            raise OSError("Device not open")
+        buf = ctypes.create_string_buffer(self.max_pkt)
+        transferred = ctypes.c_int(0)
+        rc = self._u.libusb_interrupt_transfer(
+            self._handle, self.ep_in, buf, self.max_pkt, ctypes.byref(transferred), timeout_ms
+        )
+        if rc == -7:  # LIBUSB_ERROR_TIMEOUT
+            return None
+        if rc != 0:
+            raise OSError(f"libusb_interrupt_transfer failed: rc={rc}")
+        return decode_touch_packet(self.layout, buf.raw[:transferred.value])
+
+    def close(self) -> None:
+        if self._handle:
+            try:
+                self._u.libusb_release_interface(self._handle, 0)
+            except Exception:
+                pass
+            self._u.libusb_close(self._handle)
+            self._handle = None
+        if self._ctx:
+            self._u.libusb_exit(self._ctx)
+            self._ctx = ctypes.c_void_p()
