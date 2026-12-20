@@ -43,3 +43,4 @@ jobs:
             --target usbkiosk
             --test
             --docker-hub ghcr.io/${{ github.repository_owner }}
+            --docker-image usbkiosk-{arch}
