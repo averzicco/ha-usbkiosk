@@ -167,6 +167,7 @@ class DL1x5Driver(DisplayDriver):
         self._blanked = False
         self._brightness = self._profile.max_brightness
         self._hid_claimed = False
+        self._last_open_warn = False
         self._ctx = ctypes.c_void_p()
         self._handle = None
 
@@ -270,9 +271,16 @@ class DL1x5Driver(DisplayDriver):
                 self._ctx, self._vid, self._pid
             )
             if not handle:
+                if not self._last_open_warn:
+                    LOG.info(
+                        "Waiting for USB display %04x:%04x (not connected or permission denied)",
+                        self._vid, self._pid,
+                    )
+                    self._last_open_warn = True
                 self._libusb.libusb_exit(self._ctx)
                 self._ctx = ctypes.c_void_p()
                 return False
+            self._last_open_warn = False
             self._handle = handle
 
             if self._libusb.libusb_kernel_driver_active(handle, 0) == 1:

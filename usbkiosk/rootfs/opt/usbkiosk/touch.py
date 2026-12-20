@@ -26,7 +26,7 @@ EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
 BTN_TOUCH = 0x14A
 
 
-def find_touch_event_device() -> str | None:
+def find_touch_event_device() -> tuple[str, str] | None:
     """Find SiS HID Touch Controller first, else any multitouch / BTN_TOUCH device."""
     try:
         text = Path("/proc/bus/input/devices").read_text()
@@ -38,11 +38,13 @@ def find_touch_event_device() -> str | None:
         m = re.search(r"Handlers=.*\b(event\d+)\b", block)
         if not m:
             continue
+        nm = re.search(r'N: Name="([^"]+)"', block)
+        dev_name = nm.group(1) if nm else "unknown"
         path = f"/dev/input/{m.group(1)}"
         if "SiS HID Touch" in block or ("Vendor=266e" in block and "Product=0110" in block):
-            return path
+            return path, dev_name
         if fallback is None and ("Touch" in block or "PROP=2" in block):
-            fallback = path
+            fallback = (path, dev_name)
     return fallback
 
 
@@ -90,14 +92,21 @@ class TouchForwarder:
         try:
             last_err = None
             while not self._stop.is_set():
-                dev_path = find_touch_event_device()
-                if not dev_path or not os.path.exists(dev_path):
+                found = find_touch_event_device()
+                if not found:
                     time.sleep(2.0)
                     continue
-                err = self._serve_device(dev_path, dpy, x11, xtst)
+                dev_path, dev_name = found
+                if not os.path.exists(dev_path):
+                    time.sleep(2.0)
+                    continue
+                err = self._serve_device(dev_path, dev_name, dpy, x11, xtst)
                 if err:
                     if err != last_err:
-                        LOG.warning("Could not open %s: %s (if EPERM on HAOS, disable Protection Mode)", dev_path, err)
+                        LOG.warning(
+                            "Could not open %s (%s): %s (ensure Protection Mode is OFF)",
+                            dev_path, dev_name, err,
+                        )
                         last_err = err
                     time.sleep(5.0)
                 else:
@@ -107,7 +116,7 @@ class TouchForwarder:
         finally:
             x11.XCloseDisplay(dpy)
 
-    def _serve_device(self, dev_path: str, dpy, x11, xtst) -> str | None:
+    def _serve_device(self, dev_path: str, dev_name: str, dpy, x11, xtst) -> str | None:
         try:
             fd = os.open(dev_path, os.O_RDONLY | os.O_NONBLOCK)
         except OSError as e:
@@ -116,7 +125,7 @@ class TouchForwarder:
         try:
             try:
                 fcntl.ioctl(fd, EVIOCGRAB, 1)
-                LOG.info("Grabbed touch device %s exclusively", dev_path)
+                LOG.info("Grabbed touch device %s (%s) exclusively", dev_path, dev_name)
             except OSError as e:
                 LOG.warning("EVIOCGRAB failed on %s (%s); continuing", dev_path, e)
 
