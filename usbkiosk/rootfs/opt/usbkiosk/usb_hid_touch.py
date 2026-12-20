@@ -196,8 +196,14 @@ def decode_touch_packet(layout: TouchReportLayout, data: bytes) -> tuple[bool, i
     return tip, raw_x, raw_y
 
 
-def parse_hid_report_length_from_config(cfg_desc: bytes) -> int | None:
-    """Parse a raw USB Configuration Descriptor and return HID wDescriptorLength (bytes)."""
+def parse_hid_config_descriptor(cfg_desc: bytes) -> tuple[int | None, int | None, int | None]:
+    """Parse a raw USB Configuration Descriptor.
+
+    Returns (wDescriptorLength, interrupt_in_ep, max_packet_size).
+    """
+    report_len: int | None = None
+    ep_in: int | None = None
+    max_pkt: int | None = None
     i = 0
     n = len(cfg_desc)
     while i + 2 <= n:
@@ -205,19 +211,31 @@ def parse_hid_report_length_from_config(cfg_desc: bytes) -> int | None:
         b_type = cfg_desc[i + 1]
         if b_len < 2 or i + b_len > n:
             break
-        # HID class descriptor: bDescriptorType == 0x21, at least 9 bytes
-        # Bytes 6..8: bDescriptorType (0x22 = Report), wDescriptorLength (LE uint16)
-        if b_type == 0x21 and b_len >= 9:
+        # HID class descriptor (0x21)
+        if b_type == 0x21 and b_len >= 9 and report_len is None:
             num_desc = cfg_desc[i + 5]
             off = i + 6
             for _ in range(num_desc):
                 if off + 3 > i + b_len:
                     break
                 if cfg_desc[off] == 0x22:
-                    return struct.unpack_from("<H", cfg_desc, off + 1)[0]
+                    report_len = struct.unpack_from("<H", cfg_desc, off + 1)[0]
+                    break
                 off += 3
+        # Endpoint descriptor (0x05): Interrupt (bmAttributes & 3 == 3) + IN (addr & 0x80)
+        elif b_type == 0x05 and b_len >= 7 and ep_in is None:
+            ep_addr = cfg_desc[i + 2]
+            bm_attr = cfg_desc[i + 3]
+            if (ep_addr & 0x80) and (bm_attr & 0x03) == 0x03:
+                ep_in = ep_addr
+                max_pkt = struct.unpack_from("<H", cfg_desc, i + 4)[0] & 0x07FF
         i += b_len
-    return None
+    return report_len, ep_in, max_pkt
+
+
+def parse_hid_report_length_from_config(cfg_desc: bytes) -> int | None:
+    """Backwards-compatible helper returning only HID wDescriptorLength."""
+    return parse_hid_config_descriptor(cfg_desc)[0]
 
 
 class UsbHidTouchDevice:
@@ -305,24 +323,24 @@ class UsbHidTouchDevice:
                 pass
         return None
 
-    def _read_exact_report_length(self) -> int | None:
-        """Query USB Configuration Descriptor to find the exact HID wDescriptorLength."""
+    def _read_config_info(self) -> tuple[int | None, int | None, int | None]:
+        """Query USB Configuration Descriptor for (wDescriptorLength, ep_in, max_pkt)."""
         hdr = ctypes.create_string_buffer(9)
         n = self._u.libusb_control_transfer(
             self._handle, 0x80, 0x06, 0x0200, 0, hdr, 9, 1000
         )
         if n < 4:
-            return None
+            return None, None, None
         total_len = struct.unpack_from("<H", hdr.raw, 2)[0]
         if total_len < 9 or total_len > 4096:
-            return None
+            return None, None, None
         full = ctypes.create_string_buffer(total_len)
         n2 = self._u.libusb_control_transfer(
             self._handle, 0x80, 0x06, 0x0200, 0, full, total_len, 1000
         )
         if n2 <= 0:
-            return None
-        return parse_hid_report_length_from_config(full.raw[:n2])
+            return None, None, None
+        return parse_hid_config_descriptor(full.raw[:n2])
 
     def open(self) -> bool:
         self.close()
@@ -352,6 +370,13 @@ class UsbHidTouchDevice:
             self.close()
             return False
 
+        # Discover exact Interrupt IN endpoint, max packet size, and HID report length
+        exact_len, ep_in, max_pkt = self._read_config_info()
+        if ep_in is not None:
+            self.ep_in = ep_in
+        if max_pkt is not None and max_pkt > 0:
+            self.max_pkt = max_pkt
+
         layout = None
         if sysfs_desc:
             layout = parse_hid_touch_descriptor(sysfs_desc)
@@ -359,7 +384,6 @@ class UsbHidTouchDevice:
             layout = self._load_cached_layout()
         if not layout:
             # Query exact wDescriptorLength first, then fall back to common sizes
-            exact_len = self._read_exact_report_length()
             candidates = [exact_len] if exact_len else []
             for fallback_len in (512, 256, 1024):
                 if fallback_len not in candidates:
@@ -382,8 +406,8 @@ class UsbHidTouchDevice:
         self._save_cached_layout(layout)
         self.layout = layout
         LOG.info(
-            "Opened USB HID touch %04x:%04x directly via libusb (report_id=%d, X=[%d..%d], Y=[%d..%d])",
-            self.vid, self.pid, layout.report_id,
+            "Opened USB HID touch %04x:%04x directly via libusb (ep=0x%02x, max_pkt=%d, report_id=%d, X=[%d..%d], Y=[%d..%d])",
+            self.vid, self.pid, self.ep_in, self.max_pkt, layout.report_id,
             layout.x.logical_min, layout.x.logical_max,
             layout.y.logical_min, layout.y.logical_max,
         )
