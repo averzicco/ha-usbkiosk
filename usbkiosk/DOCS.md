@@ -12,8 +12,13 @@ Requires **zero kernel drivers** and survives all HAOS updates.
 | `ha_token` | Optional Home Assistant Long-Lived Access Token for automatic login (no `trusted_networks` or keyboard needed) | `""` |
 | `display_driver` | Display driver backend (`auto` or `dl1x5`) | `auto` |
 | `usb_vid` / `usb_pid` | Hex USB Vendor/Product ID of the USB display | `17e9` / `416d` |
-| `brightness` | Startup HID backlight brightness (`0`–`4`) | `4` |
+| `brightness` | Startup backlight brightness (`0`–`4`; on MIMO VUE HD `1` is brightest, `4` is dimmest unless `invert_brightness` is enabled) | `1` |
+| `invert_brightness` | Invert brightness scale (`0` = dimmest, `4` = brightest) | `false` |
+| `idle_dim_seconds` | Seconds of touch inactivity before dimming to `idle_dim_brightness` (`0` = disabled) | `60` |
+| `idle_dim_brightness` | Backlight level used when idle-dimmed (`0`–`4`) | `4` |
 | `idle_blank_seconds` | Seconds of touch inactivity before DPMS hardware blanking (`0` = disabled) | `300` |
+| `dark_mode` | Force Chromium `prefers-color-scheme: dark` (Home Assistant dark theme) | `true` |
+| `hide_cursor` | Hide the X11 mouse cursor on the touchscreen via `unclutter` | `true` |
 | `fps` | Maximum frame sync rate (`1`–`30`) | `20` |
 | `zoom` | Chromium UI zoom factor (`0.5`–`3.0`) | `1.0` |
 | `api_port` | Local REST API port | `8765` |

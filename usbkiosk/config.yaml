@@ -1,5 +1,5 @@
 name: "USB Kiosk"
-version: "0.1.9"
+version: "0.2.0"
 slug: "usbkiosk"
 description: "Pure-userspace Home Assistant kiosk for USB displays (DisplayLink DL-1x5 and extensible drivers) with zero kernel drivers, HID brightness, DPMS blanking, REST API, and MQTT Discovery."
 url: "https://github.com/averzicco/ha-usbkiosk"
@@ -26,8 +26,13 @@ options:
   display_driver: "auto"
   usb_vid: "17e9"
   usb_pid: "416d"
-  brightness: 4
+  brightness: 1
+  invert_brightness: false
+  idle_dim_seconds: 60
+  idle_dim_brightness: 4
   idle_blank_seconds: 300
+  dark_mode: true
+  hide_cursor: true
   fps: 20
   zoom: 1.0
   api_port: 8765
@@ -45,7 +50,12 @@ schema:
   usb_vid: str
   usb_pid: str
   brightness: int(0,4)
+  invert_brightness: bool
+  idle_dim_seconds: int(0,86400)
+  idle_dim_brightness: int(0,4)
   idle_blank_seconds: int(0,86400)
+  dark_mode: bool
+  hide_cursor: bool
   fps: int(1,30)
   zoom: float(0.5,3.0)
   api_port: port
