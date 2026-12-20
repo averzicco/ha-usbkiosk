@@ -25,6 +25,7 @@ type Options struct {
 	FPS               int     `json:"fps"`
 	Zoom              float64 `json:"zoom"`
 	APIPort           int     `json:"api_port"`
+	APIToken          string  `json:"api_token"`
 	MQTTEnabled       bool    `json:"mqtt_enabled"`
 	MQTTHost          string  `json:"mqtt_host"`
 	MQTTPort          int     `json:"mqtt_port"`
@@ -51,6 +52,7 @@ func Defaults() Options {
 		FPS:               20,
 		Zoom:              1.0,
 		APIPort:           8765,
+		APIToken:          "",
 		MQTTEnabled:       true,
 		MQTTHost:          "",
 		MQTTPort:          1883,

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/averzicco/ha-usbkiosk/internal/config"
@@ -66,5 +69,61 @@ func TestIdleDimAndUnblankRestore(t *testing.T) {
 	app.SetBlank(false)
 	if fd.blanked || app.dimmed || fd.brightness != 1 {
 		t.Fatalf("expected awake with brightness=1, got blanked=%v dimmed=%v brightness=%d", fd.blanked, app.dimmed, fd.brightness)
+	}
+}
+
+func TestURLSchemeValidation(t *testing.T) {
+	for _, valid := range []string{"http://homeassistant.local:8123", "https://ha.example.com/lovelace/0"} {
+		if !isAllowedURL(valid) {
+			t.Fatalf("expected %q to be allowed", valid)
+		}
+	}
+	for _, bad := range []string{"", "file:///etc/passwd", "javascript:alert(1)", "chrome://settings", "http://"} {
+		if isAllowedURL(bad) {
+			t.Fatalf("expected %q to be rejected", bad)
+		}
+	}
+}
+
+func TestRESTAPIBearerAuth(t *testing.T) {
+	opts := config.Defaults()
+	opts.APIToken = "super-secret-api-token"
+	fd := &fakeDriver{connected: true, brightness: 1}
+	app := NewKioskApp(opts, fd)
+	h := app.buildHTTPMux()
+
+	// Missing token -> 401
+	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	}
+
+	// Wrong token -> 401
+	req2 := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req2.Header.Set("Authorization", "Bearer wrong")
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", rec2.Code)
+	}
+
+	// Valid token -> 200
+	req3 := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req3.Header.Set("Authorization", "Bearer super-secret-api-token")
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid token, got %d", rec3.Code)
+	}
+
+	// Valid token but disallowed URL scheme -> 400
+	req4 := httptest.NewRequest(http.MethodPost, "/api/url", strings.NewReader(`{"url":"file:///etc/passwd"}`))
+	req4.Header.Set("Authorization", "Bearer super-secret-api-token")
+	rec4 := httptest.NewRecorder()
+	h.ServeHTTP(rec4, req4)
+	if rec4.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for file:// URL, got %d", rec4.Code)
 	}
 }
