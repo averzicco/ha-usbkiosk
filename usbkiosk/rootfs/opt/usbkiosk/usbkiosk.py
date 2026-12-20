@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,6 +46,7 @@ OPTIONS_PATH = Path(os.environ.get("KIOSK_OPTIONS_PATH", "/data/options.json"))
 def load_options() -> dict[str, Any]:
     defaults: dict[str, Any] = {
         "url": "http://homeassistant.local:8123",
+        "ha_token": "",
         "display_driver": "auto",
         "usb_vid": "17e9",
         "usb_pid": "416d",
@@ -82,11 +84,12 @@ def find_chromium_binary() -> str:
 class ChromiumController:
     """Manages the Chromium kiosk process and supports live URL/reload via CDP."""
 
-    def __init__(self, width: int, height: int, zoom: float, initial_url: str):
+    def __init__(self, width: int, height: int, zoom: float, initial_url: str, ha_token: str = ""):
         self._width = width
         self._height = height
         self._zoom = zoom
         self._url = initial_url
+        self._ha_token = ha_token.strip()
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
 
@@ -142,35 +145,93 @@ class ChromiumController:
                 LOG.warning("Chromium exited (code=%s); restarting", self._proc.returncode)
                 self._start_locked()
 
-    def _cdp_send(self, method: str, params: dict[str, Any] | None = None) -> bool:
+    def _get_active_page(self) -> dict[str, Any] | None:
+        with urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json", timeout=2) as r:
+            targets = json.loads(r.read().decode())
+        for t in targets:
+            if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                return t
+        return None
+
+    def _cdp_send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """Send a single Chrome DevTools Protocol command to the active page tab."""
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json", timeout=2) as r:
-                targets = json.loads(r.read().decode())
-            ws_url = None
-            for t in targets:
-                if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
-                    ws_url = t["webSocketDebuggerUrl"]
-                    break
-            if not ws_url:
-                return False
-
+            target = self._get_active_page()
+            if not target:
+                return None
             import websocket
-            ws = websocket.create_connection(ws_url, timeout=3)
+            ws = websocket.create_connection(target["webSocketDebuggerUrl"], timeout=3)
             try:
                 ws.send(json.dumps({"id": 1, "method": method, "params": params or {}}))
-                ws.recv()
+                raw = ws.recv()
+                return json.loads(raw) if raw else {}
             finally:
                 ws.close()
-            return True
         except Exception as e:
             LOG.warning("CDP %s failed: %s", method, e)
+            return None
+
+    def inject_ha_token(self, wait_seconds: float = 15.0) -> bool:
+        """Inject Long-Lived Access Token into localStorage.hassTokens via CDP."""
+        if not self._ha_token:
             return False
+        parsed = urllib.parse.urlparse(self._url)
+        if not parsed.scheme or not parsed.netloc:
+            return False
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+
+        deadline = time.monotonic() + wait_seconds
+        target = None
+        while time.monotonic() < deadline:
+            try:
+                t = self._get_active_page()
+                if t and str(t.get("url", "")).startswith(origin):
+                    target = t
+                    break
+            except Exception:
+                pass
+            time.sleep(0.5)
+
+        if not target:
+            LOG.warning("Timed out waiting for Chromium page on %s to inject ha_token", origin)
+            return False
+
+        token_obj = {
+            "hassUrl": origin,
+            "clientId": f"{origin}/",
+            "expires": 18000000000000,
+            "refresh_token": "",
+            "access_token": self._ha_token,
+            "token_type": "Bearer",
+            "expires_in": 1800000000,
+        }
+        js = f"localStorage.setItem('hassTokens', {json.dumps(json.dumps(token_obj))}); 'ok';"
+        res = self._cdp_send("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        if res is None:
+            return False
+        LOG.info("Injected ha_token into localStorage for %s", origin)
+        if "/auth/" in str(target.get("url", "")) or target.get("url") != self._url:
+            self._cdp_send("Page.navigate", {"url": self._url})
+        else:
+            self._cdp_send("Page.reload", {"ignoreCache": True})
+        return True
+
+    def check_auth_redirect(self) -> None:
+        """If HA redirected to /auth/authorize while ha_token is set, re-inject and return."""
+        if not self._ha_token:
+            return
+        try:
+            target = self._get_active_page()
+            if target and "/auth/authorize" in str(target.get("url", "")):
+                LOG.info("Detected /auth/authorize redirect; re-injecting ha_token")
+                self.inject_ha_token(wait_seconds=3.0)
+        except Exception:
+            pass
 
     def navigate(self, new_url: str) -> bool:
         with self._lock:
             self._url = new_url
-            if self._cdp_send("Page.navigate", {"url": new_url}):
+            if self._cdp_send("Page.navigate", {"url": new_url}) is not None:
                 LOG.info("Navigated Chromium to %s", new_url)
                 return True
             # Fallback: restart Chromium with the new URL
@@ -181,7 +242,7 @@ class ChromiumController:
 
     def reload(self) -> bool:
         with self._lock:
-            if self._cdp_send("Page.reload", {"ignoreCache": True}):
+            if self._cdp_send("Page.reload", {"ignoreCache": True}) is not None:
                 LOG.info("Reloaded Chromium page")
                 return True
             self._stop_locked()
@@ -215,7 +276,11 @@ class KioskApp:
             opts["display_driver"], vid, pid, HERE / "libudl_enc.so"
         )
         self.chromium = ChromiumController(
-            self.driver.width, self.driver.height, float(opts["zoom"]), str(opts["url"])
+            self.driver.width,
+            self.driver.height,
+            float(opts["zoom"]),
+            str(opts["url"]),
+            ha_token=str(opts.get("ha_token") or ""),
         )
         self.mqtt: MqttBridge | None = None
         self.http_srv: ThreadingHTTPServer | None = None
@@ -399,6 +464,8 @@ class KioskApp:
             )
             touch.start()
             self.chromium.start()
+            if self.opts.get("ha_token"):
+                threading.Thread(target=self.chromium.inject_ha_token, daemon=True).start()
 
             frame_interval = 1.0 / max(1, min(30, int(self.opts["fps"])))
             idle_timeout = int(self.opts.get("idle_blank_seconds", 0))
@@ -438,6 +505,7 @@ class KioskApp:
                 if now - last_health_check >= 10.0:
                     last_health_check = now
                     self.chromium.ensure_alive()
+                    self.chromium.check_auth_redirect()
                     self._publish_state()
 
                 dt = time.monotonic() - now

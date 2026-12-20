@@ -9,6 +9,7 @@ Requires **zero kernel drivers** and survives all HAOS updates.
 | Option | Description | Default |
 |---|---|---|
 | `url` | Home Assistant dashboard URL to open in Chromium kiosk mode | `http://homeassistant.local:8123` |
+| `ha_token` | Optional Home Assistant Long-Lived Access Token for automatic login (no `trusted_networks` or keyboard needed) | `""` |
 | `display_driver` | Display driver backend (`auto` or `dl1x5`) | `auto` |
 | `usb_vid` / `usb_pid` | Hex USB Vendor/Product ID of the USB display | `17e9` / `416d` |
 | `brightness` | Startup HID backlight brightness (`0`–`4`) | `4` |

@@ -1,5 +1,5 @@
 name: "USB Kiosk"
-version: "0.1.3"
+version: "0.1.4"
 slug: "usbkiosk"
 description: "Pure-userspace Home Assistant kiosk for USB displays (DisplayLink DL-1x5 and extensible drivers) with zero kernel drivers, HID brightness, DPMS blanking, REST API, and MQTT Discovery."
 url: "https://github.com/averzicco/ha-usbkiosk"
@@ -22,6 +22,7 @@ ports_description:
   8765/tcp: "Local REST control API (brightness, blank, URL, reload)"
 options:
   url: "http://homeassistant.local:8123"
+  ha_token: ""
   display_driver: "auto"
   usb_vid: "17e9"
   usb_pid: "416d"
@@ -39,6 +40,7 @@ options:
   device_name: "USB Kiosk Display"
 schema:
   url: url
+  ha_token: password?
   display_driver: list(auto|dl1x5)
   usb_vid: str
   usb_pid: str
