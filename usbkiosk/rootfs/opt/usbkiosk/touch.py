@@ -1,0 +1,200 @@
+"""Hotplug-aware Linux evdev touchscreen forwarder into Xvfb via XTest."""
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import fcntl
+import logging
+import os
+import re
+import select
+import struct
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from drivers.base import DisplayDriver
+
+LOG = logging.getLogger("usbkiosk.touch")
+
+EVIOCGABS_BASE = 0x80184540
+EVIOCGRAB = 0x40044590
+ABS_X, ABS_Y = 0x00, 0x01
+ABS_MT_X, ABS_MT_Y = 0x35, 0x36
+EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
+BTN_TOUCH = 0x14A
+
+
+def find_touch_event_device() -> str | None:
+    """Find SiS HID Touch Controller first, else any multitouch / BTN_TOUCH device."""
+    try:
+        text = Path("/proc/bus/input/devices").read_text()
+    except OSError:
+        return None
+
+    fallback = None
+    for block in text.split("\n\n"):
+        m = re.search(r"Handlers=.*\b(event\d+)\b", block)
+        if not m:
+            continue
+        path = f"/dev/input/{m.group(1)}"
+        if "SiS HID Touch" in block or ("Vendor=266e" in block and "Product=0110" in block):
+            return path
+        if fallback is None and ("Touch" in block or "PROP=2" in block):
+            fallback = path
+    return fallback
+
+
+class TouchForwarder:
+    def __init__(
+        self,
+        display_num: str,
+        driver: DisplayDriver,
+        stop_event: threading.Event,
+        on_activity: Callable[[], None],
+        on_wake: Callable[[], None],
+    ):
+        self._display_num = display_num
+        self._driver = driver
+        self._stop = stop_event
+        self._on_activity = on_activity
+        self._on_wake = on_wake
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
+        xtst = ctypes.CDLL(ctypes.util.find_library("Xtst"))
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XFlush.argtypes = [ctypes.c_void_p]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        xtst.XTestFakeMotionEvent.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong
+        ]
+        xtst.XTestFakeButtonEvent.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong
+        ]
+
+        dpy = None
+        while not self._stop.is_set() and not dpy:
+            dpy = x11.XOpenDisplay(self._display_num.encode())
+            if not dpy:
+                time.sleep(0.2)
+        if not dpy:
+            return
+
+        try:
+            while not self._stop.is_set():
+                dev_path = find_touch_event_device()
+                if not dev_path or not os.path.exists(dev_path):
+                    time.sleep(2.0)
+                    continue
+                self._serve_device(dev_path, dpy, x11, xtst)
+                if not self._stop.is_set():
+                    time.sleep(1.0)
+        finally:
+            x11.XCloseDisplay(dpy)
+
+    def _serve_device(self, dev_path: str, dpy, x11, xtst) -> None:
+        try:
+            fd = os.open(dev_path, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError as e:
+            LOG.warning("Could not open %s: %s", dev_path, e)
+            return
+
+        try:
+            try:
+                fcntl.ioctl(fd, EVIOCGRAB, 1)
+                LOG.info("Grabbed touch device %s exclusively", dev_path)
+            except OSError as e:
+                LOG.warning("EVIOCGRAB failed on %s (%s); continuing", dev_path, e)
+
+            def get_abs_range(axis: int) -> tuple[int, int]:
+                buf = bytearray(24)
+                fcntl.ioctl(fd, EVIOCGABS_BASE + axis, buf)
+                _, mn, mx, _, _, _ = struct.unpack("6i", buf)
+                return mn, mx
+
+            try:
+                min_x, max_x = get_abs_range(ABS_X)
+                min_y, max_y = get_abs_range(ABS_Y)
+            except OSError:
+                min_x, max_x = get_abs_range(ABS_MT_X)
+                min_y, max_y = get_abs_range(ABS_MT_Y)
+            if max_x <= min_x:
+                min_x, max_x = 0, 4095
+            if max_y <= min_y:
+                min_y, max_y = 0, 4095
+            LOG.info("Touch axes X=[%d..%d], Y=[%d..%d]", min_x, max_x, min_y, max_y)
+
+            ev_fmt = struct.Struct("llHHi")
+            cur_x, cur_y = self._driver.width // 2, self._driver.height // 2
+            touch_down = False
+            pending_down = None
+            moved = False
+            swallow_until_up = False
+
+            while not self._stop.is_set():
+                r, _, _ = select.select([fd], [], [], 0.2)
+                if not r:
+                    continue
+                try:
+                    data = os.read(fd, ev_fmt.size * 32)
+                except BlockingIOError:
+                    continue
+                except OSError as e:
+                    LOG.warning("Touch device %s disconnected: %s", dev_path, e)
+                    break
+
+                if not data:
+                    break
+
+                self._on_activity()
+                w = self._driver.width
+                h = self._driver.height
+
+                for off in range(0, len(data) - ev_fmt.size + 1, ev_fmt.size):
+                    _, _, etype, code, val = ev_fmt.unpack_from(data, off)
+                    if etype == EV_ABS:
+                        if code in (ABS_X, ABS_MT_X):
+                            cur_x = max(0, min(w - 1, int((val - min_x) * (w - 1) / (max_x - min_x))))
+                            moved = True
+                        elif code in (ABS_Y, ABS_MT_Y):
+                            cur_y = max(0, min(h - 1, int((val - min_y) * (h - 1) / (max_y - min_y))))
+                            moved = True
+                    elif etype == EV_KEY and code == BTN_TOUCH:
+                        pending_down = (val != 0)
+                    elif etype == EV_SYN and code == 0:
+                        if self._driver.blanked:
+                            if pending_down is True:
+                                self._on_wake()
+                                swallow_until_up = True
+                            pending_down = None
+                            moved = False
+                            continue
+
+                        if swallow_until_up:
+                            if pending_down is False:
+                                swallow_until_up = False
+                            pending_down = None
+                            moved = False
+                            continue
+
+                        if moved:
+                            xtst.XTestFakeMotionEvent(dpy, -1, cur_x, cur_y, 0)
+                            moved = False
+                        if pending_down is not None and pending_down != touch_down:
+                            touch_down = pending_down
+                            xtst.XTestFakeButtonEvent(dpy, 1, 1 if touch_down else 0, 0)
+                        pending_down = None
+                        x11.XFlush(dpy)
+        finally:
+            try:
+                fcntl.ioctl(fd, EVIOCGRAB, 0)
+            except OSError:
+                pass
+            os.close(fd)
