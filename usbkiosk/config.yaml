@@ -1,5 +1,5 @@
 name: "USB Kiosk"
-version: "0.3.0"
+version: "0.3.1"
 slug: "usbkiosk"
 description: "Pure-userspace Home Assistant kiosk for USB displays (DisplayLink DL-1x5 and extensible drivers) with zero kernel drivers, HID brightness, DPMS blanking, REST API, and MQTT Discovery."
 url: "https://github.com/averzicco/ha-usbkiosk"
@@ -14,12 +14,10 @@ services:
   - "mqtt:want"
 usb: true
 udev: true
-devices:
-  - /dev/input
 ports:
-  8765/tcp: 8765
+  8765/tcp: null
 ports_description:
-  8765/tcp: "Local REST control API (brightness, blank, URL, reload)"
+  8765/tcp: "Optional local REST control API (disabled on LAN by default; set a port and api_token to enable)"
 options:
   url: "http://homeassistant.local:8123"
   ha_token: ""
@@ -36,6 +34,7 @@ options:
   fps: 20
   zoom: 1.0
   api_port: 8765
+  api_token: ""
   mqtt_enabled: true
   mqtt_host: ""
   mqtt_port: 1883
@@ -59,6 +58,7 @@ schema:
   fps: int(1,30)
   zoom: float(0.5,3.0)
   api_port: port
+  api_token: password?
   mqtt_enabled: bool
   mqtt_host: str?
   mqtt_port: port?

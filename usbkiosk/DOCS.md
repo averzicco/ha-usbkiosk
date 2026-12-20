@@ -21,7 +21,8 @@ Requires **zero kernel drivers** and survives all HAOS updates.
 | `hide_cursor` | Hide the X11 mouse cursor on the touchscreen via `unclutter` | `true` |
 | `fps` | Maximum frame sync rate (`1`–`30`) | `20` |
 | `zoom` | Chromium UI zoom factor (`0.5`–`3.0`) | `1.0` |
-| `api_port` | Local REST API port | `8765` |
+| `api_port` | Local REST API port (not exposed on host LAN by default; configure in Network tab if needed) | `8765` |
+| `api_token` | Optional Bearer token required on all `/api/*` requests (`Authorization: Bearer <token>`) | `""` |
 | `mqtt_enabled` | Enable Home Assistant MQTT Discovery entities | `true` |
 | `mqtt_host` | Leave blank to auto-discover from the HAOS Mosquitto add-on | `""` |
 | `device_name` | Device name shown in Home Assistant MQTT Discovery | `USB Kiosk Display` |

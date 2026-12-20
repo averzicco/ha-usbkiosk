@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -26,8 +28,17 @@ import (
 const (
 	displayNum = ":99"
 	fbDir      = "/tmp/xvfb_usbkiosk"
-	appVersion = "0.3.0"
+	appVersion = "0.3.1"
 )
+
+func isAllowedURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return (scheme == "http" || scheme == "https") && u.Host != ""
+}
 
 type KioskApp struct {
 	opts      config.Options
@@ -157,6 +168,11 @@ func (a *KioskApp) SetBrightness(level int) bool {
 }
 
 func (a *KioskApp) SetURL(u string) bool {
+	u = strings.TrimSpace(u)
+	if !isAllowedURL(u) {
+		log.Printf("[WARN] usbkiosk: rejected disallowed URL scheme: %q", u)
+		return false
+	}
 	a.RecordActivity()
 	if a.drv.Blanked() {
 		a.SetBlank(false)
@@ -171,15 +187,38 @@ func (a *KioskApp) ReloadPage() bool {
 	return a.chrome.Reload()
 }
 
-func (a *KioskApp) startHTTP() {
+func (a *KioskApp) authorizeRequest(r *http.Request) bool {
+	tok := strings.TrimSpace(a.opts.APIToken)
+	if tok == "" {
+		return true
+	}
+	hdr := strings.TrimSpace(r.Header.Get("Authorization"))
+	const prefix = "Bearer "
+	if !strings.HasPrefix(hdr, prefix) {
+		return false
+	}
+	got := hdr[len(prefix):]
+	return subtle.ConstantTimeCompare([]byte(got), []byte(tok)) == 1
+}
+
+func (a *KioskApp) buildHTTPMux() http.Handler {
 	mux := http.NewServeMux()
 	writeJSON := func(w http.ResponseWriter, code int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
+	withAuth := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !a.authorizeRequest(r) {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+				return
+			}
+			h(w, r)
+		}
+	}
 
-	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/status", withAuth(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -200,9 +239,9 @@ func (a *KioskApp) startHTTP() {
 			"idle_seconds":   idleSec,
 			"uptime_seconds": int(time.Since(a.startTime).Seconds()),
 		})
-	})
+	}))
 
-	mux.HandleFunc("/api/brightness", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/brightness", withAuth(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -224,9 +263,9 @@ func (a *KioskApp) startHTTP() {
 			code = http.StatusServiceUnavailable
 		}
 		writeJSON(w, code, map[string]any{"ok": ok, "brightness": a.fromHWBrightness(a.drv.Brightness())})
-	})
+	}))
 
-	mux.HandleFunc("/api/blank", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/blank", withAuth(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -248,9 +287,9 @@ func (a *KioskApp) startHTTP() {
 			code = http.StatusServiceUnavailable
 		}
 		writeJSON(w, code, map[string]any{"ok": ok, "blanked": a.drv.Blanked()})
-	})
+	}))
 
-	mux.HandleFunc("/api/url", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/url", withAuth(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -263,8 +302,8 @@ func (a *KioskApp) startHTTP() {
 			return
 		}
 		u := strings.TrimSpace(body.URL)
-		if u == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing url"})
+		if !isAllowedURL(u) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "only http:// and https:// URLs are allowed"})
 			return
 		}
 		ok := a.SetURL(u)
@@ -273,9 +312,9 @@ func (a *KioskApp) startHTTP() {
 			code = http.StatusInternalServerError
 		}
 		writeJSON(w, code, map[string]any{"ok": ok, "url": a.chrome.URL()})
-	})
+	}))
 
-	mux.HandleFunc("/api/reload", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/reload", withAuth(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -286,10 +325,14 @@ func (a *KioskApp) startHTTP() {
 			code = http.StatusInternalServerError
 		}
 		writeJSON(w, code, map[string]any{"ok": ok})
-	})
+	}))
 
+	return mux
+}
+
+func (a *KioskApp) startHTTP() {
 	addr := fmt.Sprintf("0.0.0.0:%d", a.opts.APIPort)
-	a.httpSrv = &http.Server{Addr: addr, Handler: mux}
+	a.httpSrv = &http.Server{Addr: addr, Handler: a.buildHTTPMux()}
 	go func() {
 		log.Printf("[INFO] usbkiosk: REST API listening on %s", addr)
 		if err := a.httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
