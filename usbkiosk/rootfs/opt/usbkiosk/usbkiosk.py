@@ -196,6 +196,17 @@ class ChromiumController:
             LOG.warning("Timed out waiting for Chromium page on %s to inject ha_token", origin)
             return False
 
+        # Check if hassTokens already has our token and we're not on /auth/
+        cur_url = str(target.get("url", ""))
+        check_js = "localStorage.getItem('hassTokens') || ''"
+        existing = self._cdp_send("Runtime.evaluate", {"expression": check_js, "returnByValue": True})
+        existing_val = ""
+        if isinstance(existing, dict):
+            existing_val = str(existing.get("result", {}).get("result", {}).get("value", "") or "")
+        if self._ha_token in existing_val and "/auth/" not in cur_url:
+            LOG.info("ha_token already present in localStorage; skipping reload")
+            return True
+
         token_obj = {
             "hassUrl": origin,
             "clientId": f"{origin}/",
@@ -210,10 +221,10 @@ class ChromiumController:
         if res is None:
             return False
         LOG.info("Injected ha_token into localStorage for %s", origin)
-        if "/auth/" in str(target.get("url", "")) or target.get("url") != self._url:
+        if "/auth/" in cur_url:
             self._cdp_send("Page.navigate", {"url": self._url})
         else:
-            self._cdp_send("Page.reload", {"ignoreCache": True})
+            self._cdp_send("Page.reload", {"ignoreCache": False})
         return True
 
     def check_auth_redirect(self) -> None:
