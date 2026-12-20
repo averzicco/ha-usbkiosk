@@ -7,7 +7,12 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parents[1] / "usbkiosk" / "rootfs" / "opt" / "usbkiosk"
 sys.path.insert(0, str(APP_DIR))
 
-from usb_hid_touch import decode_touch_packet, parse_hid_touch_descriptor  # noqa: E402
+from usb_hid_touch import (  # noqa: E402
+    decode_touch_packet,
+    parse_hid_config_descriptor,
+    parse_hid_report_length_from_config,
+    parse_hid_touch_descriptor,
+)
 
 # Realistic Windows Touch Digitizer HID Report Descriptor (Report ID 1, Tip Switch + 7-bit pad,
 # Contact ID 8-bit, X 16-bit 0..4095, Y 16-bit 0..4095)
@@ -64,6 +69,17 @@ class TestUsbHidTouch(unittest.TestCase):
 
         # Unrelated report ID ignored
         self.assertIsNone(decode_touch_packet(layout, struct.pack("<BBBHH", 2, 1, 0, 10, 20)))
+
+    def test_parse_hid_report_length_from_config_descriptor(self) -> None:
+        # Config (9B) + Interface (9B) + HID (9B, wDescriptorLength=405) + Endpoint (7B, ep=0x83, max_pkt=64)
+        cfg = bytes([
+            9, 0x02, 34, 0, 1, 1, 0, 0x80, 50,
+            9, 0x04, 0, 0, 1, 0x03, 0, 0, 0,
+            9, 0x21, 0x11, 0x01, 0, 1, 0x22, 0x95, 0x01,
+            7, 0x05, 0x83, 0x03, 64, 0, 4,
+        ])
+        self.assertEqual(parse_hid_report_length_from_config(cfg), 405)
+        self.assertEqual(parse_hid_config_descriptor(cfg), (405, 0x83, 64))
 
 
 if __name__ == "__main__":
