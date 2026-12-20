@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import glob
+import json
 import logging
 import struct
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 LOG = logging.getLogger("usbkiosk.usb_hid_touch")
 
@@ -232,8 +235,46 @@ class UsbHidTouchDevice:
         u.libusb_close.argtypes = [ctypes.c_void_p]
         u.libusb_exit.argtypes = [ctypes.c_void_p]
 
+    def _load_cached_layout(self) -> TouchReportLayout | None:
+        cache_path = Path(f"/tmp/usbkiosk_touch_{self.vid:04x}_{self.pid:04x}.json")
+        if not cache_path.exists():
+            return None
+        try:
+            d = json.loads(cache_path.read_text())
+            return TouchReportLayout(
+                report_id=int(d["report_id"]),
+                tip=FieldSpec(**d["tip"]),
+                x=FieldSpec(**d["x"]),
+                y=FieldSpec(**d["y"]),
+            )
+        except Exception:
+            return None
+
+    def _save_cached_layout(self, layout: TouchReportLayout) -> None:
+        cache_path = Path(f"/tmp/usbkiosk_touch_{self.vid:04x}_{self.pid:04x}.json")
+        try:
+            cache_path.write_text(json.dumps(asdict(layout)))
+        except OSError:
+            pass
+
+    def _read_sysfs_descriptor(self) -> bytes | None:
+        pattern = f"/sys/bus/hid/devices/*{self.vid:04X}:{self.pid:04X}*/report_descriptor"
+        for p in glob.glob(pattern):
+            try:
+                data = Path(p).read_bytes()
+                if data:
+                    LOG.info("Read %d-byte HID report descriptor from %s", len(data), p)
+                    return data
+            except OSError:
+                pass
+        return None
+
     def open(self) -> bool:
         self.close()
+
+        # Read HID report descriptor from sysfs BEFORE detaching kernel HID driver
+        sysfs_desc = self._read_sysfs_descriptor()
+
         if self._u.libusb_init(ctypes.byref(self._ctx)) != 0:
             return False
         handle = self._u.libusb_open_device_with_vid_pid(self._ctx, self.vid, self.pid)
@@ -255,22 +296,29 @@ class UsbHidTouchDevice:
             self.close()
             return False
 
-        # Fetch HID Report Descriptor via GET_DESCRIPTOR (0x2200)
-        desc_buf = ctypes.create_string_buffer(2048)
-        n = self._u.libusb_control_transfer(
-            handle, 0x81, 0x06, 0x2200, 0, desc_buf, 2048, 1000
-        )
-        if n <= 0:
-            LOG.warning("Failed to read HID report descriptor from %04x:%04x (rc=%d)", self.vid, self.pid, n)
-            self.close()
-            return False
-
-        layout = parse_hid_touch_descriptor(desc_buf.raw[:n])
+        layout = None
+        if sysfs_desc:
+            layout = parse_hid_touch_descriptor(sysfs_desc)
         if not layout:
-            LOG.warning("Could not find touch fields in HID descriptor (%d bytes) for %04x:%04x", n, self.vid, self.pid)
+            layout = self._load_cached_layout()
+        if not layout:
+            # Fallback: fetch HID Report Descriptor over USB control transfer
+            for req_len in (512, 256, 1024):
+                desc_buf = ctypes.create_string_buffer(req_len)
+                n = self._u.libusb_control_transfer(
+                    handle, 0x81, 0x06, 0x2200, 0, desc_buf, req_len, 2000
+                )
+                if n > 0:
+                    layout = parse_hid_touch_descriptor(desc_buf.raw[:n])
+                    if layout:
+                        break
+
+        if not layout:
+            LOG.warning("Could not obtain HID touch descriptor for %04x:%04x", self.vid, self.pid)
             self.close()
             return False
 
+        self._save_cached_layout(layout)
         self.layout = layout
         LOG.info(
             "Opened USB HID touch %04x:%04x directly via libusb (report_id=%d, X=[%d..%d], Y=[%d..%d])",

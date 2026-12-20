@@ -35,6 +35,13 @@ def _start_mock_ha_server() -> tuple[ThreadingHTTPServer, int]:
         def log_message(self, fmt, *args):
             pass
 
+        def _send(self, code: int, ctype: str, body: bytes):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
             if self.path == "/":
                 html = b"""<!doctype html><html><body><script>
@@ -45,16 +52,10 @@ def _start_mock_ha_server() -> tuple[ThreadingHTTPServer, int]:
                     location.replace('/auth/authorize?client_id=test');
                 }
                 </script></body></html>"""
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html")
-                self.end_headers()
-                self.wfile.write(html)
+                self._send(200, "text/html", html)
             elif self.path.startswith("/auth/authorize"):
                 html = b"<!doctype html><html><body><h1>Login Required</h1></body></html>"
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html")
-                self.end_headers()
-                self.wfile.write(html)
+                self._send(200, "text/html", html)
             elif self.path == "/home":
                 html = b"""<!doctype html><html><body>
                 <div id="state">loading</div>
@@ -66,17 +67,11 @@ def _start_mock_ha_server() -> tuple[ThreadingHTTPServer, int]:
                     document.getElementById('state').textContent = 'Error while loading the page home';
                   }
                 </script></body></html>"""
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html")
-                self.end_headers()
-                self.wfile.write(html)
+                self._send(200, "text/html", html)
             elif self.path == "/home-chunk.js":
                 time.sleep(0.35)
                 js = b"export const status = 'HOME_OK';\n"
-                self.send_response(200)
-                self.send_header("Content-Type", "application/javascript")
-                self.end_headers()
-                self.wfile.write(js)
+                self._send(200, "application/javascript", js)
             else:
                 self.send_error(404)
 

@@ -55,7 +55,7 @@ def find_touch_event_device() -> tuple[str, str, int | None, int | None] | None:
         path = f"/dev/input/{m.group(1)}"
         if "SiS HID Touch" in block or (vid == 0x266E and pid == 0x0110):
             return path, dev_name, vid, pid
-        if fallback is None and ("Touch" in block or "PROP=2" in block):
+        if fallback is None and "vc4-hdmi" not in dev_name and ("Touch" in block or "PROP=2" in block):
             fallback = (path, dev_name, vid, pid)
     return fallback
 
