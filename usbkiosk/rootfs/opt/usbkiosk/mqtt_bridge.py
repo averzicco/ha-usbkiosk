@@ -13,8 +13,21 @@ LOG = logging.getLogger("usbkiosk.mqtt")
 
 def fetch_supervisor_mqtt() -> dict[str, Any] | None:
     """Fetch MQTT broker credentials from Home Assistant Supervisor if available."""
-    token = os.environ.get("SUPERVISOR_TOKEN")
+    token = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
     if not token:
+        for p in (
+            "/run/s6/container_environment/SUPERVISOR_TOKEN",
+            "/run/s6/container_environment/HASSIO_TOKEN",
+        ):
+            try:
+                val = open(p, "r", encoding="utf-8").read().strip()
+                if val:
+                    token = val
+                    break
+            except OSError:
+                pass
+    if not token:
+        LOG.info("SUPERVISOR_TOKEN not found; skipping Supervisor MQTT auto-discovery")
         return None
     req = urllib.request.Request(
         "http://supervisor/services/mqtt",
@@ -25,6 +38,7 @@ def fetch_supervisor_mqtt() -> dict[str, Any] | None:
             payload = json.loads(resp.read().decode())
             if payload.get("result") == "ok" and isinstance(payload.get("data"), dict):
                 return payload["data"]
+            LOG.warning("Unexpected Supervisor MQTT response: %s", payload)
     except Exception as e:
         LOG.warning("Could not query Supervisor MQTT service: %s", e)
     return None
