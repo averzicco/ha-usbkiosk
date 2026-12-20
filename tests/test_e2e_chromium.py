@@ -92,8 +92,12 @@ class TestE2EChromiumAuth(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._orig_data_dir = usbkiosk.DATA_DIR
         self._orig_display = usbkiosk.DISPLAY_NUM
+        self._orig_find_chrome = usbkiosk.find_chromium_binary
         usbkiosk.DATA_DIR = Path(self._tmp.name)
         usbkiosk.DISPLAY_NUM = ":97"
+        # Prefer google-chrome on Ubuntu CI runners (avoid snap chromium wrapper)
+        if shutil.which("google-chrome"):
+            usbkiosk.find_chromium_binary = lambda: shutil.which("google-chrome")
         self.xvfb = subprocess.Popen(
             ["Xvfb", ":97", "-screen", "0", "1280x800x16", "-ac", "-nolisten", "tcp"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -110,6 +114,7 @@ class TestE2EChromiumAuth(unittest.TestCase):
             self.xvfb.kill()
         usbkiosk.DATA_DIR = self._orig_data_dir
         usbkiosk.DISPLAY_NUM = self._orig_display
+        usbkiosk.find_chromium_binary = self._orig_find_chrome
         self._tmp.cleanup()
 
     def _wait_state(self, ctrl: usbkiosk.ChromiumController, expected: str, timeout: float = 10.0) -> str:
