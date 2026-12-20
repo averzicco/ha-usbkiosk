@@ -18,14 +18,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install test dependencies
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: usbkiosk/go.sum
+
+      - name: Install native test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc libc6-dev xvfb python3-websocket python3-paho-mqtt
+            libusb-1.0-0-dev libx11-dev libxtst-dev pkg-config xvfb
 
-      - name: Run unit and E2E Chromium tests
-        run: python3 -m unittest discover -s tests -v
+      - name: Run Go unit and E2E Chromium tests
+        working-directory: usbkiosk
+        run: go test -v ./...
 
   build:
     needs: test
@@ -47,7 +54,7 @@ jobs:
       - name: Read add-on version
         id: meta
         run: |
-          VERSION=$(python3 -c "import yaml; print(yaml.safe_load(open('usbkiosk/config.yaml'))['version'])")
+          VERSION=$(sed -n 's/^version: *"\?\([^"]*\)"\?/\1/p' usbkiosk/config.yaml | head -n1)
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,201 @@
+package browser
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestInjectHATokenFreshBoot(t *testing.T) {
+	ctrl := NewChromiumController(1280, 800, 1.0, "http://homeassistant.local:8123", "secret-jwt-123", true, ":99", t.TempDir())
+	ctrl.GetActivePageFn = func() (*PageTarget, error) {
+		return &PageTarget{
+			Type: "page",
+			URL:  "http://homeassistant.local:8123/auth/authorize?client_id=test",
+		}, nil
+	}
+
+	var methods []string
+	var lastExpr string
+	ctrl.CDPSendFn = func(method string, params map[string]any) (map[string]any, error) {
+		methods = append(methods, method)
+		if expr, ok := params["expression"].(string); ok {
+			lastExpr = expr
+			if strings.Contains(expr, "getItem") {
+				return map[string]any{"result": map[string]any{"result": map[string]any{"value": ""}}}, nil
+			}
+		}
+		return map[string]any{"result": map[string]any{}}, nil
+	}
+
+	if !ctrl.InjectHAToken(time.Second) {
+		t.Fatal("expected InjectHAToken to succeed")
+	}
+	want := []string{"Runtime.evaluate", "Runtime.evaluate", "Page.navigate"}
+	if strings.Join(methods, ",") != strings.Join(want, ",") {
+		t.Fatalf("methods = %v, want %v", methods, want)
+	}
+	if !strings.Contains(lastExpr, "secret-jwt-123") {
+		t.Fatalf("expected token in setItem expression: %s", lastExpr)
+	}
+}
+
+func TestInjectHATokenSkipsReloadWhenAlreadyAuthenticated(t *testing.T) {
+	ctrl := NewChromiumController(1280, 800, 1.0, "http://homeassistant.local:8123", "secret-jwt-123", true, ":99", t.TempDir())
+	ctrl.GetActivePageFn = func() (*PageTarget, error) {
+		return &PageTarget{
+			Type: "page",
+			URL:  "http://homeassistant.local:8123/home",
+		}, nil
+	}
+
+	existing, _ := json.Marshal(map[string]string{"access_token": "secret-jwt-123"})
+	var methods []string
+	ctrl.CDPSendFn = func(method string, params map[string]any) (map[string]any, error) {
+		methods = append(methods, method)
+		return map[string]any{"result": map[string]any{"result": map[string]any{"value": string(existing)}}}, nil
+	}
+
+	if !ctrl.InjectHAToken(time.Second) {
+		t.Fatal("expected InjectHAToken to return true")
+	}
+	if len(methods) != 1 || methods[0] != "Runtime.evaluate" {
+		t.Fatalf("expected only 1 localStorage check, got %v", methods)
+	}
+}
+
+func TestApplyColorScheme(t *testing.T) {
+	for _, tc := range []struct {
+		dark bool
+		want string
+	}{
+		{true, "dark"},
+		{false, "light"},
+	} {
+		ctrl := NewChromiumController(1280, 800, 1.0, "http://ha:8123", "", tc.dark, ":99", t.TempDir())
+		ctrl.GetActivePageFn = func() (*PageTarget, error) {
+			return &PageTarget{Type: "page", URL: "http://ha:8123/home"}, nil
+		}
+		var gotScheme string
+		ctrl.CDPSendFn = func(method string, params map[string]any) (map[string]any, error) {
+			if method == "Emulation.setEmulatedMedia" {
+				feats := params["features"].([]map[string]string)
+				gotScheme = feats[0]["value"]
+			}
+			return map[string]any{}, nil
+		}
+		if !ctrl.ApplyColorScheme(time.Second) {
+			t.Fatalf("ApplyColorScheme(%v) failed", tc.dark)
+		}
+		if gotScheme != tc.want {
+			t.Fatalf("got scheme %q, want %q", gotScheme, tc.want)
+		}
+	}
+}
+
+func TestE2EChromiumAuth(t *testing.T) {
+	if _, err := exec.LookPath("Xvfb"); err != nil {
+		t.Skip("Xvfb not installed")
+	}
+	chromeBin := ""
+	if p, err := exec.LookPath("google-chrome"); err == nil {
+		chromeBin = p
+	} else if p, err := exec.LookPath("chromium-browser"); err == nil {
+		chromeBin = p
+	} else if p, err := exec.LookPath("chromium"); err == nil {
+		chromeBin = p
+	} else {
+		t.Skip("Chromium/Chrome not installed")
+	}
+
+	origFind := FindChromiumBinary
+	FindChromiumBinary = func() (string, error) { return chromeBin, nil }
+	defer func() { FindChromiumBinary = origFind }()
+
+	xvfb := exec.Command("Xvfb", ":96", "-screen", "0", "1280x800x16", "-ac", "-nolisten", "tcp")
+	if err := xvfb.Start(); err != nil {
+		t.Fatalf("failed to start Xvfb: %v", err)
+	}
+	defer func() { _ = xvfb.Process.Kill() }()
+	time.Sleep(600 * time.Millisecond)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html><html><body><script>
+				const t = localStorage.getItem('hassTokens');
+				if (t && t.includes('test-llat-token')) { location.replace('/home'); }
+				else { location.replace('/auth/authorize?client_id=test'); }
+			</script></body></html>`)
+		case strings.HasPrefix(r.URL.Path, "/auth/authorize"):
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html><html><body><h1>Login Required</h1></body></html>`)
+		case r.URL.Path == "/home":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html><html><body><div id="state">loading</div>
+				<script type="module">
+				try { const m = await import('/home-chunk.js'); document.getElementById('state').textContent = m.status; }
+				catch (e) { document.getElementById('state').textContent = 'Error while loading the page home'; }
+				</script></body></html>`)
+		case r.URL.Path == "/home-chunk.js":
+			time.Sleep(350 * time.Millisecond)
+			w.Header().Set("Content-Type", "application/javascript")
+			fmt.Fprint(w, `export const status = 'HOME_OK';`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	waitState := func(c *ChromiumController) string {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			res, err := c.CDPSendFn("Runtime.evaluate", map[string]any{
+				"expression":    "document.getElementById('state')?.textContent || ''",
+				"returnByValue": true,
+			})
+			if err == nil {
+				if v := extractCDPStringValue(res); v == "HOME_OK" {
+					return v
+				}
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		return ""
+	}
+
+	// 1. Fresh boot
+	c1 := NewChromiumController(1280, 800, 1.0, srv.URL+"/", "test-llat-token", true, ":96", dataDir)
+	if err := c1.Start(); err != nil {
+		t.Fatalf("c1.Start: %v", err)
+	}
+	if !c1.InjectHAToken(15 * time.Second) {
+		c1.Stop()
+		t.Fatal("c1.InjectHAToken failed")
+	}
+	if got := waitState(c1); got != "HOME_OK" {
+		c1.Stop()
+		t.Fatalf("fresh boot state = %q, want HOME_OK", got)
+	}
+	c1.Stop()
+
+	// 2. Restart with persisted profile
+	c2 := NewChromiumController(1280, 800, 1.0, srv.URL+"/", "test-llat-token", true, ":96", dataDir)
+	if err := c2.Start(); err != nil {
+		t.Fatalf("c2.Start: %v", err)
+	}
+	defer c2.Stop()
+	if !c2.InjectHAToken(15 * time.Second) {
+		t.Fatal("c2.InjectHAToken failed")
+	}
+	if got := waitState(c2); got != "HOME_OK" {
+		t.Fatalf("restart state = %q, want HOME_OK", got)
+	}
+}

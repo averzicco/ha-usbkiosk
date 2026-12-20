@@ -1,8 +1,26 @@
 ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base-debian:bookworm
+
+FROM golang:1.25-bookworm AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libusb-1.0-0-dev \
+      libx11-dev \
+      libxtst-dev \
+      pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+RUN CGO_ENABLED=1 go build -ldflags="-s -w" -o /usbkiosk ./cmd/usbkiosk
+
 FROM ${BUILD_FROM}
 
 ENV DEBIAN_FRONTEND=noninteractive
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
       chromium \
       xvfb \
@@ -12,20 +30,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libxtst6 \
       fonts-dejavu-core \
       fonts-noto-color-emoji \
-      python3 \
-      python3-paho-mqtt \
-      python3-websocket \
-      gcc \
-      libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=builder /usbkiosk /usr/local/bin/usbkiosk
 COPY rootfs/ /
-
-RUN gcc -O3 -shared -fPIC -Wall -Wextra \
-      /opt/usbkiosk/udl_enc.c \
-      -o /opt/usbkiosk/libudl_enc.so \
-    && chmod +x /opt/usbkiosk/run.sh /opt/usbkiosk/usbkiosk.py \
-    && apt-get purge -y --auto-remove gcc libc6-dev \
-    && rm -rf /var/lib/apt/lists/*
+RUN chmod +x /opt/usbkiosk/run.sh /usr/local/bin/usbkiosk
 
 CMD ["/opt/usbkiosk/run.sh"]

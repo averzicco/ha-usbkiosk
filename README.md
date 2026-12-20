@@ -5,12 +5,13 @@ A **Home Assistant OS (HAOS) Add-on** that drives USB touchscreens — starting 
 Built for both **ARM64 (`aarch64`, Raspberry Pi 5)** and **x86_64 (`amd64`)**.
 
 ## Features
-* **Zero kernel modifications** — works on stock Home Assistant OS and survives every OS update.
-* **Fast C dirty-span + RLE encoder** (`udl_enc.c`) — only transmits changed pixels over USB.
-* **Hardware DPMS blanking + tap-to-wake** — puts the LCD into real sleep mode and wakes on first tap without accidentally clicking buttons.
-* **USB HID backlight brightness (`0`–`4`)** — controls VESA Monitor Control over USB HID where supported.
+* **Single compiled Go binary** — no Python runtime in the container; pure-Go dirty-span + RLE DisplayLink encoder (`internal/driver/dl1x5_enc.go`).
+* **Zero kernel modifications** — works on stock Home Assistant OS with Protection Mode ON and survives every OS update.
+* **Hardware DPMS blanking + idle auto-dim + tap-to-wake** — dims and sleeps the LCD on inactivity and wakes on first tap without accidentally clicking buttons.
+* **USB HID backlight brightness (`0`–`4`)** — controls VESA Monitor Control over USB HID where supported (with optional `invert_brightness`).
+* **Pure-userspace `libusb` HID touch fallback** — reads touch coordinates directly over USB when HAOS Protection Mode blocks `/dev/input/event*`.
 * **REST API + MQTT Discovery** — control screen power, brightness, reload, and live dashboard URL directly from Home Assistant automations.
-* **Pluggable display driver architecture** (`drivers/base.py`, `drivers/dl1x5.py`) — ready for additional USB/userspace display backends.
+* **Pluggable display driver architecture** (`internal/driver/`) — ready for additional USB/userspace display backends.
 
 ## Local Container Test (on Linux `amd64` or `aarch64`)
 
