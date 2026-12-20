@@ -82,7 +82,7 @@ class TestHaTokenInjection(unittest.TestCase):
         self.assertTrue(ctrl.inject_ha_token(wait_seconds=1.0))
 
         methods = [m for m, _ in calls]
-        self.assertEqual(methods, ["Runtime.evaluate", "Runtime.evaluate", "Page.reload"])
+        self.assertEqual(methods, ["Runtime.evaluate", "Runtime.evaluate", "Page.navigate"])
         self.assertIn("new-token-456", calls[1][1]["expression"])
 
     def test_check_auth_redirect_reinjects_only_on_auth_authorize(self) -> None:

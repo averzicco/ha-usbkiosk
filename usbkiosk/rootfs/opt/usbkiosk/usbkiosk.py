@@ -221,10 +221,7 @@ class ChromiumController:
         if res is None:
             return False
         LOG.info("Injected ha_token into localStorage for %s", origin)
-        if "/auth/" in cur_url:
-            self._cdp_send("Page.navigate", {"url": self._url})
-        else:
-            self._cdp_send("Page.reload", {"ignoreCache": False})
+        self._cdp_send("Page.navigate", {"url": self._url})
         return True
 
     def check_auth_redirect(self) -> None:
