@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -265,8 +266,8 @@ func (c *ChromiumController) InjectHAToken(wait time.Duration) bool {
 		"expires_in":    int64(1800000000),
 	}
 	tokenJSON, _ := json.Marshal(tokenObj)
-	quoted, _ := json.Marshal(string(tokenJSON))
-	js := fmt.Sprintf("localStorage.setItem('hassTokens', %s); 'ok';", string(quoted))
+	encoded := base64.StdEncoding.EncodeToString(tokenJSON)
+	js := fmt.Sprintf(`localStorage.setItem("hassTokens", atob("%s")); "ok";`, encoded)
 
 	if _, err := c.CDPSendFn("Runtime.evaluate", map[string]any{
 		"expression":    js,

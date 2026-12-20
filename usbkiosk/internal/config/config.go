@@ -41,7 +41,7 @@ func Defaults() Options {
 		HAToken:           "",
 		DisplayDriver:     "auto",
 		USBVID:            "17e9",
-		USBPID:            "416d",
+		USBPID:            "",
 		Brightness:        1,
 		InvertBrightness:  false,
 		IdleDimSeconds:    60,

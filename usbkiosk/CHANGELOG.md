@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+- Auto-detect any DisplayLink DL-1x5 display (`17e9:*`, leave `usb_pid` empty) and any standard USB HID Digitizer touchscreen via sysfs report descriptor scanning.
+- Eliminate CodeQL `go/unsafe-quoting` alert by using base64 `atob(...)` for `ha_token` injection.
+- Add Home Assistant App Store `icon.png` and `logo.png`, Hardware Compatibility issue template, one-click HA install badge, and automated GitHub Releases on version tags.
+
 ## 0.3.2
 - Enable prebuilt multi-arch GHCR images (`ghcr.io/averzicco/ha-usbkiosk-{arch}`) so Home Assistant OS pulls signed images directly without local builds.
 - Add keyless Sigstore Cosign container signing, GitHub SLSA Build Provenance attestations, and SPDX SBOMs on every published image.

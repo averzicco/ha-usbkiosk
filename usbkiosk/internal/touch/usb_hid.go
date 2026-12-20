@@ -13,6 +13,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"unsafe"
 
 	"github.com/averzicco/ha-usbkiosk/internal/config"
@@ -25,6 +27,41 @@ type USBPair struct {
 
 var DefaultTouchDevices = []USBPair{
 	{VID: 0x266E, PID: 0x0110}, // MultimediaLink / SiS HID Touch Controller (MIMO VUE HD)
+}
+
+var reSysfsHID = regexp.MustCompile(`[0-9A-Fa-f]{4}:([0-9A-Fa-f]{4}):([0-9A-Fa-f]{4})\.[0-9A-Fa-f]{4}$`)
+
+// DiscoverSysfsHIDTouchDevices scans /sys/bus/hid/devices/* without touching USB,
+// returning any HID device whose report descriptor parses as a Digitizer Touch Screen.
+func DiscoverSysfsHIDTouchDevices() []USBPair {
+	entries, err := filepath.Glob("/sys/bus/hid/devices/*/report_descriptor")
+	if err != nil {
+		return nil
+	}
+	var out []USBPair
+	seen := map[USBPair]bool{}
+	for _, p := range entries {
+		dir := filepath.Base(filepath.Dir(p))
+		m := reSysfsHID.FindStringSubmatch(dir)
+		if m == nil {
+			continue
+		}
+		v, err1 := strconv.ParseUint(m[1], 16, 16)
+		pid, err2 := strconv.ParseUint(m[2], 16, 16)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil || ParseHIDTouchDescriptor(raw) == nil {
+			continue
+		}
+		pair := USBPair{VID: uint16(v), PID: uint16(pid)}
+		if !seen[pair] {
+			seen[pair] = true
+			out = append(out, pair)
+		}
+	}
+	return out
 }
 
 // USBHIDDevice reads touch reports directly over libusb-1.0.

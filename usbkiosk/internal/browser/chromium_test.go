@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -40,8 +41,16 @@ func TestInjectHATokenFreshBoot(t *testing.T) {
 	if strings.Join(methods, ",") != strings.Join(want, ",") {
 		t.Fatalf("methods = %v, want %v", methods, want)
 	}
-	if !strings.Contains(lastExpr, "secret-jwt-123") {
-		t.Fatalf("expected token in setItem expression: %s", lastExpr)
+	wantTokenB64 := base64.StdEncoding.EncodeToString([]byte(`"secret-jwt-123"`))
+	_ = wantTokenB64
+	if !strings.Contains(lastExpr, `atob("`) {
+		t.Fatalf("expected base64 atob expression: %s", lastExpr)
+	}
+	start := strings.Index(lastExpr, `atob("`) + len(`atob("`)
+	end := strings.Index(lastExpr[start:], `"`)
+	decoded, err := base64.StdEncoding.DecodeString(lastExpr[start : start+end])
+	if err != nil || !strings.Contains(string(decoded), "secret-jwt-123") {
+		t.Fatalf("expected decoded token in setItem expression: %q (err=%v)", string(decoded), err)
 	}
 }
 
