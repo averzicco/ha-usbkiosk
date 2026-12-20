@@ -13,6 +13,7 @@ import ctypes.util
 import glob
 import json
 import logging
+import os
 import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -195,6 +196,30 @@ def decode_touch_packet(layout: TouchReportLayout, data: bytes) -> tuple[bool, i
     return tip, raw_x, raw_y
 
 
+def parse_hid_report_length_from_config(cfg_desc: bytes) -> int | None:
+    """Parse a raw USB Configuration Descriptor and return HID wDescriptorLength (bytes)."""
+    i = 0
+    n = len(cfg_desc)
+    while i + 2 <= n:
+        b_len = cfg_desc[i]
+        b_type = cfg_desc[i + 1]
+        if b_len < 2 or i + b_len > n:
+            break
+        # HID class descriptor: bDescriptorType == 0x21, at least 9 bytes
+        # Bytes 6..8: bDescriptorType (0x22 = Report), wDescriptorLength (LE uint16)
+        if b_type == 0x21 and b_len >= 9:
+            num_desc = cfg_desc[i + 5]
+            off = i + 6
+            for _ in range(num_desc):
+                if off + 3 > i + b_len:
+                    break
+                if cfg_desc[off] == 0x22:
+                    return struct.unpack_from("<H", cfg_desc, off + 1)[0]
+                off += 3
+        i += b_len
+    return None
+
+
 class UsbHidTouchDevice:
     """Reads touch reports directly from a USB HID touchscreen over libusb-1.0."""
 
@@ -208,6 +233,7 @@ class UsbHidTouchDevice:
         self._setup_signatures()
         self._ctx = ctypes.c_void_p()
         self._handle = None
+        self._detached_kernel = False
         self.layout: TouchReportLayout | None = None
         self.ep_in: int = 0x81
         self.max_pkt: int = 64
@@ -221,6 +247,7 @@ class UsbHidTouchDevice:
         u.libusb_open_device_with_vid_pid.restype = ctypes.c_void_p
         u.libusb_kernel_driver_active.argtypes = [ctypes.c_void_p, ctypes.c_int]
         u.libusb_detach_kernel_driver.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u.libusb_attach_kernel_driver.argtypes = [ctypes.c_void_p, ctypes.c_int]
         u.libusb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
         u.libusb_release_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
         u.libusb_control_transfer.argtypes = [
@@ -235,27 +262,36 @@ class UsbHidTouchDevice:
         u.libusb_close.argtypes = [ctypes.c_void_p]
         u.libusb_exit.argtypes = [ctypes.c_void_p]
 
+    def _cache_paths(self) -> list[Path]:
+        fname = f"touch_layout_{self.vid:04x}_{self.pid:04x}.json"
+        data_dir = Path(os.environ.get("KIOSK_DATA_DIR", "/data"))
+        return [data_dir / fname, Path("/tmp") / fname]
+
     def _load_cached_layout(self) -> TouchReportLayout | None:
-        cache_path = Path(f"/tmp/usbkiosk_touch_{self.vid:04x}_{self.pid:04x}.json")
-        if not cache_path.exists():
-            return None
-        try:
-            d = json.loads(cache_path.read_text())
-            return TouchReportLayout(
-                report_id=int(d["report_id"]),
-                tip=FieldSpec(**d["tip"]),
-                x=FieldSpec(**d["x"]),
-                y=FieldSpec(**d["y"]),
-            )
-        except Exception:
-            return None
+        for cache_path in self._cache_paths():
+            if not cache_path.exists():
+                continue
+            try:
+                d = json.loads(cache_path.read_text())
+                return TouchReportLayout(
+                    report_id=int(d["report_id"]),
+                    tip=FieldSpec(**d["tip"]),
+                    x=FieldSpec(**d["x"]),
+                    y=FieldSpec(**d["y"]),
+                )
+            except Exception:
+                continue
+        return None
 
     def _save_cached_layout(self, layout: TouchReportLayout) -> None:
-        cache_path = Path(f"/tmp/usbkiosk_touch_{self.vid:04x}_{self.pid:04x}.json")
-        try:
-            cache_path.write_text(json.dumps(asdict(layout)))
-        except OSError:
-            pass
+        raw = json.dumps(asdict(layout))
+        for cache_path in self._cache_paths():
+            try:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                cache_path.write_text(raw)
+                return
+            except OSError:
+                continue
 
     def _read_sysfs_descriptor(self) -> bytes | None:
         pattern = f"/sys/bus/hid/devices/*{self.vid:04X}:{self.pid:04X}*/report_descriptor"
@@ -268,6 +304,25 @@ class UsbHidTouchDevice:
             except OSError:
                 pass
         return None
+
+    def _read_exact_report_length(self) -> int | None:
+        """Query USB Configuration Descriptor to find the exact HID wDescriptorLength."""
+        hdr = ctypes.create_string_buffer(9)
+        n = self._u.libusb_control_transfer(
+            self._handle, 0x80, 0x06, 0x0200, 0, hdr, 9, 1000
+        )
+        if n < 4:
+            return None
+        total_len = struct.unpack_from("<H", hdr.raw, 2)[0]
+        if total_len < 9 or total_len > 4096:
+            return None
+        full = ctypes.create_string_buffer(total_len)
+        n2 = self._u.libusb_control_transfer(
+            self._handle, 0x80, 0x06, 0x0200, 0, full, total_len, 1000
+        )
+        if n2 <= 0:
+            return None
+        return parse_hid_report_length_from_config(full.raw[:n2])
 
     def open(self) -> bool:
         self.close()
@@ -290,6 +345,7 @@ class UsbHidTouchDevice:
                 LOG.warning("Could not detach kernel HID driver on %04x:%04x: rc=%d", self.vid, self.pid, rc)
                 self.close()
                 return False
+            self._detached_kernel = True
 
         if self._u.libusb_claim_interface(handle, 0) != 0:
             LOG.warning("Could not claim interface 0 on %04x:%04x", self.vid, self.pid)
@@ -302,8 +358,13 @@ class UsbHidTouchDevice:
         if not layout:
             layout = self._load_cached_layout()
         if not layout:
-            # Fallback: fetch HID Report Descriptor over USB control transfer
-            for req_len in (512, 256, 1024):
+            # Query exact wDescriptorLength first, then fall back to common sizes
+            exact_len = self._read_exact_report_length()
+            candidates = [exact_len] if exact_len else []
+            for fallback_len in (512, 256, 1024):
+                if fallback_len not in candidates:
+                    candidates.append(fallback_len)
+            for req_len in candidates:
                 desc_buf = ctypes.create_string_buffer(req_len)
                 n = self._u.libusb_control_transfer(
                     handle, 0x81, 0x06, 0x2200, 0, desc_buf, req_len, 2000
@@ -349,6 +410,12 @@ class UsbHidTouchDevice:
                 self._u.libusb_release_interface(self._handle, 0)
             except Exception:
                 pass
+            if self._detached_kernel:
+                try:
+                    self._u.libusb_attach_kernel_driver(self._handle, 0)
+                except Exception:
+                    pass
+                self._detached_kernel = False
             self._u.libusb_close(self._handle)
             self._handle = None
         if self._ctx:
