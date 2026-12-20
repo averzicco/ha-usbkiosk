@@ -28,7 +28,7 @@ import (
 const (
 	displayNum = ":99"
 	fbDir      = "/tmp/xvfb_usbkiosk"
-	appVersion = "0.3.1"
+	appVersion = "0.3.2"
 )
 
 func isAllowedURL(raw string) bool {
