@@ -10,6 +10,8 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
+  attestations: write
 
 jobs:
   test:
@@ -30,9 +32,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libusb-1.0-0-dev libx11-dev libxtst-dev pkg-config xvfb
 
-      - name: Run Go unit and E2E Chromium tests
+      - name: Run go vet and unit/E2E tests with race detector
         working-directory: usbkiosk
-        run: go test -v ./...
+        run: |
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Run govulncheck
+        working-directory: usbkiosk
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
 
   build:
     needs: test
@@ -71,11 +81,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push add-on image (${{ matrix.arch }})
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: usbkiosk
           platforms: ${{ matrix.platform }}
           push: ${{ github.event_name != 'pull_request' }}
+          sbom: true
           tags: |
             ghcr.io/${{ steps.meta.outputs.owner }}/ha-usbkiosk-${{ matrix.arch }}:${{ steps.meta.outputs.version }}
             ghcr.io/${{ steps.meta.outputs.owner }}/ha-usbkiosk-${{ matrix.arch }}:latest
@@ -86,3 +98,21 @@ jobs:
             BUILD_FROM=${{ matrix.base }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Install Cosign
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign container image with Cosign (keyless OIDC)
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE_REF: ghcr.io/${{ steps.meta.outputs.owner }}/ha-usbkiosk-${{ matrix.arch }}@${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE_REF"
+
+      - name: Attest SLSA Build Provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ steps.meta.outputs.owner }}/ha-usbkiosk-${{ matrix.arch }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true

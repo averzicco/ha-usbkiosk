@@ -1,6 +1,7 @@
 name: "USB Kiosk"
-version: "0.3.1"
+version: "0.3.2"
 slug: "usbkiosk"
+image: "ghcr.io/averzicco/ha-usbkiosk-{arch}"
 description: "Pure-userspace Home Assistant kiosk for USB displays (DisplayLink DL-1x5 and extensible drivers) with zero kernel drivers, HID brightness, DPMS blanking, REST API, and MQTT Discovery."
 url: "https://github.com/averzicco/ha-usbkiosk"
 arch:
