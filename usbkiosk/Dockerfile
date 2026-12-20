@@ -6,6 +6,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       chromium \
       xvfb \
+      unclutter \
       libusb-1.0-0 \
       libx11-6 \
       libxtst6 \

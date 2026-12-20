@@ -50,8 +50,13 @@ def load_options() -> dict[str, Any]:
         "display_driver": "auto",
         "usb_vid": "17e9",
         "usb_pid": "416d",
-        "brightness": 4,
+        "brightness": 1,
+        "invert_brightness": False,
+        "idle_dim_seconds": 60,
+        "idle_dim_brightness": 4,
         "idle_blank_seconds": 300,
+        "dark_mode": True,
+        "hide_cursor": True,
         "fps": 20,
         "zoom": 1.0,
         "api_port": 8765,
@@ -84,12 +89,21 @@ def find_chromium_binary() -> str:
 class ChromiumController:
     """Manages the Chromium kiosk process and supports live URL/reload via CDP."""
 
-    def __init__(self, width: int, height: int, zoom: float, initial_url: str, ha_token: str = ""):
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        zoom: float,
+        initial_url: str,
+        ha_token: str = "",
+        dark_mode: bool = True,
+    ):
         self._width = width
         self._height = height
         self._zoom = zoom
         self._url = initial_url
         self._ha_token = ha_token.strip()
+        self._dark_mode = dark_mode
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
 
@@ -130,8 +144,10 @@ class ChromiumController:
             f"--window-size={self._width},{self._height}",
             "--window-position=0,0",
             f"--remote-debugging-port={CDP_PORT}",
-            self._url,
         ]
+        if self._dark_mode:
+            cmd.extend(["--force-dark-mode", "--enable-features=WebUIDarkMode"])
+        cmd.append(self._url)
         env = os.environ.copy()
         env["DISPLAY"] = DISPLAY_NUM
         self._proc = subprocess.Popen(
@@ -170,6 +186,25 @@ class ChromiumController:
         except Exception as e:
             LOG.warning("CDP %s failed: %s", method, e)
             return None
+
+    def apply_color_scheme(self, wait_seconds: float = 10.0) -> bool:
+        """Set Chromium prefers-color-scheme media emulation via CDP."""
+        scheme = "dark" if self._dark_mode else "light"
+        deadline = time.monotonic() + wait_seconds
+        while time.monotonic() < deadline:
+            try:
+                if self._get_active_page():
+                    res = self._cdp_send(
+                        "Emulation.setEmulatedMedia",
+                        {"features": [{"name": "prefers-color-scheme", "value": scheme}]},
+                    )
+                    if res is not None:
+                        LOG.info("Applied prefers-color-scheme: %s", scheme)
+                        return True
+            except Exception:
+                pass
+            time.sleep(0.5)
+        return False
 
     def inject_ha_token(self, wait_seconds: float = 15.0) -> bool:
         """Inject Long-Lived Access Token into localStorage.hassTokens via CDP."""
@@ -289,34 +324,61 @@ class KioskApp:
             float(opts["zoom"]),
             str(opts["url"]),
             ha_token=str(opts.get("ha_token") or ""),
+            dark_mode=bool(opts.get("dark_mode", True)),
         )
         self.mqtt: MqttBridge | None = None
         self.http_srv: ThreadingHTTPServer | None = None
         self.xvfb_proc: subprocess.Popen | None = None
+        self.unclutter_proc: subprocess.Popen | None = None
+        self.invert_brightness = bool(opts.get("invert_brightness", False))
         self.desired_brightness = int(opts["brightness"])
+        self.idle_dim_brightness = int(opts.get("idle_dim_brightness", 4))
+        self.dimmed = False
+
+    def _to_hw_brightness(self, logical_level: int) -> int:
+        clamped = max(0, min(self.driver.max_brightness, int(logical_level)))
+        if self.invert_brightness:
+            return self.driver.max_brightness - clamped
+        return clamped
+
+    def _from_hw_brightness(self, hw_level: int) -> int:
+        clamped = max(0, min(self.driver.max_brightness, int(hw_level)))
+        if self.invert_brightness:
+            return self.driver.max_brightness - clamped
+        return clamped
 
     def _publish_state(self) -> None:
         if self.mqtt:
             self.mqtt.publish_state(
                 connected=self.driver.connected,
                 blanked=self.driver.blanked,
-                brightness=self.driver.brightness,
+                brightness=self._from_hw_brightness(self.driver.brightness),
                 url=self.chromium.url,
             )
 
     def record_activity(self) -> None:
         self.last_activity = time.monotonic()
+        if self.dimmed:
+            self.dimmed = False
+            if self.driver.connected and not self.driver.blanked:
+                self.driver.set_brightness(self._to_hw_brightness(self.desired_brightness))
+                self._publish_state()
 
     def set_blank(self, blank: bool) -> bool:
         if not blank:
-            self.record_activity()
+            self.dimmed = False
+            self.last_activity = time.monotonic()
         ok = self.driver.set_blank(blank)
+        if ok and not blank:
+            self.driver.set_brightness(self._to_hw_brightness(self.desired_brightness))
         self._publish_state()
         return ok
 
     def set_brightness(self, level: int) -> bool:
         self.desired_brightness = max(0, min(self.driver.max_brightness, int(level)))
-        ok = self.driver.set_brightness(self.desired_brightness)
+        self.dimmed = False
+        self.last_activity = time.monotonic()
+        ok = self.driver.set_brightness(self._to_hw_brightness(self.desired_brightness))
         self._publish_state()
         return ok
 
@@ -355,7 +417,8 @@ class KioskApp:
                         "display": app.driver.name,
                         "connected": app.driver.connected,
                         "blanked": app.driver.blanked,
-                        "brightness": app.driver.brightness,
+                        "dimmed": app.dimmed,
+                        "brightness": app._from_hw_brightness(app.driver.brightness),
                         "max_brightness": app.driver.max_brightness,
                         "url": app.chromium.url,
                         "idle_seconds": int(time.monotonic() - app.last_activity),
@@ -374,7 +437,10 @@ class KioskApp:
 
                 if self.path == "/api/brightness":
                     ok = app.set_brightness(int(body.get("level", app.desired_brightness)))
-                    self._json(200 if ok else 503, {"ok": ok, "brightness": app.driver.brightness})
+                    self._json(
+                        200 if ok else 503,
+                        {"ok": ok, "brightness": app._from_hw_brightness(app.driver.brightness)},
+                    )
                 elif self.path == "/api/blank":
                     ok = app.set_blank(bool(body.get("blank", True)))
                     self._json(200 if ok else 503, {"ok": ok, "blanked": app.driver.blanked})
@@ -463,6 +529,13 @@ class KioskApp:
             fb_fd, fb_mm, pixel_offset, swap_bytes = self._start_xvfb()
             curr_ptr = ctypes.addressof(ctypes.c_char.from_buffer(fb_mm)) + pixel_offset
 
+            if self.opts.get("hide_cursor", True) and shutil.which("unclutter"):
+                self.unclutter_proc = subprocess.Popen(
+                    ["unclutter", "-display", DISPLAY_NUM, "-idle", "0", "-root"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                LOG.info("Cursor hiding enabled (unclutter)")
+
             touch = TouchForwarder(
                 DISPLAY_NUM,
                 self.driver,
@@ -472,10 +545,16 @@ class KioskApp:
             )
             touch.start()
             self.chromium.start()
-            if self.opts.get("ha_token"):
-                threading.Thread(target=self.chromium.inject_ha_token, daemon=True).start()
+
+            def _init_browser_features():
+                if self.opts.get("ha_token"):
+                    self.chromium.inject_ha_token()
+                self.chromium.apply_color_scheme()
+
+            threading.Thread(target=_init_browser_features, daemon=True).start()
 
             frame_interval = 1.0 / max(1, min(30, int(self.opts["fps"])))
+            idle_dim = int(self.opts.get("idle_dim_seconds", 0))
             idle_timeout = int(self.opts.get("idle_blank_seconds", 0))
             last_reconnect_try = 0.0
             last_health_check = 0.0
@@ -488,17 +567,33 @@ class KioskApp:
                     if now - last_reconnect_try >= 2.0:
                         last_reconnect_try = now
                         if self.driver.open():
-                            self.driver.set_brightness(self.desired_brightness)
-                            self.record_activity()
+                            self.dimmed = False
+                            self.driver.set_brightness(self._to_hw_brightness(self.desired_brightness))
+                            self.last_activity = time.monotonic()
                             self._publish_state()
                     time.sleep(0.25)
                     continue
+
+                idle_elapsed = now - self.last_activity
+
+                # Idle auto-dim check (before blanking)
+                if (
+                    idle_dim > 0
+                    and not self.driver.blanked
+                    and not self.dimmed
+                    and idle_elapsed >= idle_dim
+                    and (idle_timeout <= 0 or idle_elapsed < idle_timeout)
+                ):
+                    LOG.info("Idle for %ds -> dimming brightness to %d", idle_dim, self.idle_dim_brightness)
+                    self.dimmed = True
+                    self.driver.set_brightness(self._to_hw_brightness(self.idle_dim_brightness))
+                    self._publish_state()
 
                 # Idle auto-blank check
                 if (
                     idle_timeout > 0
                     and not self.driver.blanked
-                    and (now - self.last_activity) >= idle_timeout
+                    and idle_elapsed >= idle_timeout
                 ):
                     LOG.info("Idle for %ds -> blanking display", idle_timeout)
                     self.set_blank(True)
@@ -527,6 +622,12 @@ class KioskApp:
             if self.mqtt:
                 self.mqtt.stop()
             self.chromium.stop()
+            if self.unclutter_proc:
+                self.unclutter_proc.terminate()
+                try:
+                    self.unclutter_proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.unclutter_proc.kill()
             if self.xvfb_proc:
                 self.xvfb_proc.terminate()
                 try:
