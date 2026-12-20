@@ -1,51 +1,42 @@
 # Home Assistant USB Kiosk (`ha-usbkiosk`)
 
-A **Home Assistant OS (HAOS) Add-on** that drives USB touchscreens — starting with **DisplayLink DL-1x5** panels (tested on the MIMO VUE HD / `UM-1080CP-B`, USB `17e9:416d`, with live EDID detection for other DL-1x5 displays) — **100% in userspace** via `libusb-1.0` + `Xvfb` + Chromium, with **no kernel drivers required**.
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Faverzicco%2Fha-usbkiosk)
 
-Built for both **ARM64 (`aarch64`, Raspberry Pi 5)** and **x86_64 (`amd64`)**.
+A **Home Assistant OS (HAOS) App / Add-on** that drives **USB touchscreens** (starting with **DisplayLink DL-1x5** panels) **100% in userspace** — a single compiled Go binary + Chromium/Xvfb with **zero kernel drivers**, **Protection Mode ON**, and **prebuilt, Cosign-signed multi-arch images** (`aarch64` + `amd64`).
 
 ## Features
-* **Single compiled Go binary** — no Python runtime in the container; pure-Go dirty-span + RLE DisplayLink encoder (`internal/driver/dl1x5_enc.go`).
-* **Zero kernel modifications** — works on stock Home Assistant OS with Protection Mode ON and survives every OS update.
-* **Hardware DPMS blanking + idle auto-dim + tap-to-wake** — dims and sleeps the LCD on inactivity and wakes on first tap without accidentally clicking buttons.
-* **USB HID backlight brightness (`0`–`4`)** — controls VESA Monitor Control over USB HID where supported (with optional `invert_brightness`).
-* **Pure-userspace `libusb` HID touch fallback** — reads touch coordinates directly over USB when HAOS Protection Mode blocks `/dev/input/event*`.
-* **REST API + MQTT Discovery** — control screen power, brightness, reload, and live dashboard URL directly from Home Assistant automations.
-* **Pluggable display driver architecture** (`internal/driver/`) — ready for additional USB/userspace display backends.
+* **Single compiled Go binary** — pure-Go dirty-span + RLE DisplayLink encoder, zero Python runtime in the container.
+* **Zero kernel modifications & Protection Mode ON** — survives every HAOS update; reads both DisplayLink video and USB HID touch directly over `libusb-1.0`.
+* **Auto-detection** — automatically detects any DisplayLink DL-1x5 display (`17e9:*`, reading EDID over USB) and any standard USB HID Digitizer touchscreen.
+* **Hardware DPMS blanking, idle auto-dim & tap-to-wake** — dims on idle, sleeps the LCD panel, and wakes on first tap without clicking underlying dashboard cards.
+* **USB HID backlight brightness (`0`–`4`)** — controls VESA Monitor Control over USB HID (with optional `invert_brightness`).
+* **Dark mode & hidden cursor** — forces `prefers-color-scheme: dark` and hides the mouse pointer via `unclutter`.
+* **Automatic MQTT Discovery + optional REST API** — auto-discovers Mosquitto credentials via HAOS Supervisor (`Screen` switch, `Brightness` slider, `Dashboard URL` text, `Reload` button, `USB Display Connected` sensor).
+* **Safe authentication** — supports a Home Assistant Long-Lived Access Token (`ha_token`) scoped to a non-admin, local-only `kiosk` user (no `trusted_networks` needed).
+* **Supply-chain security** — keyless Sigstore Cosign signatures, GitHub SLSA Build Provenance attestations, and SPDX SBOMs on every published GHCR image.
 
-## Local Container Test (on Linux `amd64` or `aarch64`)
+## Tested Hardware
 
-```bash
-cd ha-usbkiosk/usbkiosk
-sudo podman build -t ha-usbkiosk .
+| Display | USB Display ID | USB Touch ID | Status |
+|---|---|---|---|
+| MIMO VUE HD (`UM-1080CP-B` / ASUS Google Meet Touch Panel) | `17e9:416d` | `266e:0110` (SiS HID) | Tested on Raspberry Pi 5 (HAOS) |
+| Other DisplayLink DL-1x5 (`17e9:*`) + USB HID touchscreens | `17e9:*` (auto) | Auto-detected via HID descriptor | Supported (please open a Hardware Report issue!) |
 
-mkdir -p /tmp/usbkiosk_test_data
-cat << 'EOF' > /tmp/usbkiosk_test_data/options.json
-{
-  "url": "http://homeassistant.local:8123",
-  "brightness": 4,
-  "idle_blank_seconds": 300,
-  "fps": 20,
-  "mqtt_enabled": false
-}
-EOF
+> **Note:** Newer DisplayLink DL-3xxx / DL-5xxx / DL-6xxx panels (such as MIMO Myst `MY-1090CP` or Logitech Tap) use DisplayLink's closed compression protocol (`evdi` + `DisplayLinkManager`) and are **not** supported by the open DL-1x5 driver.
 
-sudo podman run --rm -it \
-  --privileged \
-  -v /dev/bus/usb:/dev/bus/usb \
-  -v /dev/input:/dev/input \
-  -v /tmp/usbkiosk_test_data:/data \
-  -p 8765:8765 \
-  ha-usbkiosk
-```
+## Quick Start (Home Assistant OS)
 
-## Installing on Raspberry Pi 5 (HAOS)
+1. Click the **Add Repository** badge above (or go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/averzicco/ha-usbkiosk`).
+2. Install **USB Kiosk** (pulls the prebuilt signed image from GHCR).
+3. *(Recommended)* Create a dedicated non-admin, **Local access only** HA user (`kiosk`), log into an incognito tab as `kiosk`, generate a **Long-Lived Access Token**, and paste it into **`ha_token`** in **USB Kiosk → Configuration**.
+4. Set **`url`** to your dashboard (e.g. `http://homeassistant.local:8123` or `http://homeassistant.local:8123/dashboard-kiosk/0?kiosk` with HACS `kiosk-mode`).
+5. Click **Start** — **Protection Mode stays ON**!
 
-### Option A: Local Add-on
-1. Copy the `usbkiosk/` folder to `/addons/usbkiosk` on your Home Assistant OS host (via Samba or SSH).
-2. In Home Assistant, go to **Settings → Add-ons → Add-on Store**, click **⋮ → Check for updates**, and install **USB Kiosk** under *Local add-ons*.
+## Example Home Assistant Automations (via MQTT Discovery)
 
-### Option B: GitHub Custom Repository (with Prebuilt Multi-Arch Images)
-1. Push this repo to GitHub and update the `url:` field in `repository.yaml` and `usbkiosk/config.yaml`.
-2. To distribute prebuilt `aarch64` + `amd64` images from GHCR, add `image: ghcr.io/<your-user>/ha-usbkiosk-{arch}` to `usbkiosk/config.yaml` and remove `--test` from `.github/workflows/build.yaml`.
-3. Add your GitHub repo URL in **Settings → Add-ons → Add-on Store → ⋮ → Repositories**.
+* **Night dimming:** At 22:00 set `number.usb_kiosk_display_brightness` to `4` (dimmest on MIMO); at 07:00 set to `1` (brightest).
+* **Motion wake:** When a room motion sensor triggers, turn on `switch.usb_kiosk_display_screen`.
+* **Doorbell camera popup:** Set `text.usb_kiosk_display_dashboard_url` to your camera dashboard for 30s, then switch back.
+
+## Security & Verification
+See [SECURITY.md](SECURITY.md) for verifying published images with `gh attestation verify` or `cosign verify`.

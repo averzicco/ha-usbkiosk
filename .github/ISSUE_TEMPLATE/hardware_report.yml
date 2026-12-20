@@ -1,0 +1,44 @@
+name: Hardware Compatibility Report
+description: Report a tested USB display or touchscreen (working or not working)
+title: "[Hardware]: "
+labels: ["hardware"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Display / Panel Model
+      placeholder: e.g. MIMO VUE HD (UM-1080CP-B), Mimo Magic Touch, etc.
+    validations:
+      required: true
+  - type: input
+    id: usb_ids
+    attributes:
+      label: USB VID:PID (from lsusb)
+      placeholder: e.g. Display 17e9:416d, Touch 266e:0110
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Home Assistant Host
+      options:
+        - Raspberry Pi 5 (HAOS)
+        - Raspberry Pi 4 (HAOS)
+        - x86_64 Mini PC / NUC (HAOS)
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: features
+    attributes:
+      label: Working Features
+      options:
+        - label: Display video output
+        - label: Touchscreen input
+        - label: Hardware DPMS blanking / tap-to-wake
+        - label: HID backlight brightness control
+  - type: textarea
+    id: logs
+    attributes:
+      label: App Logs / Notes
+      render: text

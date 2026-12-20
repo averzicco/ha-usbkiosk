@@ -28,7 +28,7 @@ import (
 const (
 	displayNum = ":99"
 	fbDir      = "/tmp/xvfb_usbkiosk"
-	appVersion = "0.3.2"
+	appVersion = "0.4.0"
 )
 
 func isAllowedURL(raw string) bool {
@@ -553,7 +553,7 @@ func (a *KioskApp) Run(ctx context.Context) int {
 func main() {
 	opts := config.Load(config.OptionsPath())
 	vid := config.ParseHexUint16(opts.USBVID, 0x17E9)
-	pid := config.ParseHexUint16(opts.USBPID, 0x416D)
+	pid := config.ParseHexUint16(opts.USBPID, 0)
 
 	drv, err := driver.Create(opts.DisplayDriver, vid, pid)
 	if err != nil {

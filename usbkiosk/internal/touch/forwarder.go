@@ -70,6 +70,19 @@ func (f *Forwarder) Run(ctx context.Context) {
 			}
 		}
 
+		for _, discovered := range DiscoverSysfsHIDTouchDevices() {
+			dup := false
+			for _, c := range usbCandidates {
+				if c == discovered {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				usbCandidates = append(usbCandidates, discovered)
+			}
+		}
+
 		for _, def := range DefaultTouchDevices {
 			dup := false
 			for _, c := range usbCandidates {

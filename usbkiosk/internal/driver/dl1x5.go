@@ -3,6 +3,30 @@ package driver
 /*
 #cgo pkg-config: libusb-1.0
 #include <libusb-1.0/libusb.h>
+
+static libusb_device_handle *open_dl_device(libusb_context *ctx, uint16_t vid, uint16_t pid, uint16_t *found_pid) {
+    if (pid != 0) {
+        *found_pid = pid;
+        return libusb_open_device_with_vid_pid(ctx, vid, pid);
+    }
+    libusb_device **list = NULL;
+    ssize_t cnt = libusb_get_device_list(ctx, &list);
+    if (cnt < 0 || !list) {
+        return NULL;
+    }
+    libusb_device_handle *handle = NULL;
+    for (ssize_t i = 0; i < cnt; i++) {
+        struct libusb_device_descriptor desc;
+        if (libusb_get_device_descriptor(list[i], &desc) == 0 && desc.idVendor == vid) {
+            if (libusb_open(list[i], &handle) == 0 && handle != NULL) {
+                *found_pid = desc.idProduct;
+                break;
+            }
+        }
+    }
+    libusb_free_device_list(list, 1);
+    return handle;
+}
 */
 import "C"
 
@@ -270,15 +294,30 @@ func (d *DL1x5Driver) Open() bool {
 	if C.libusb_init(&d.ctx) != 0 {
 		return false
 	}
-	h := C.libusb_open_device_with_vid_pid(d.ctx, C.uint16_t(d.vid), C.uint16_t(d.pid))
+	var foundPID C.uint16_t
+	h := C.open_dl_device(d.ctx, C.uint16_t(d.vid), C.uint16_t(d.pid), &foundPID)
 	if h == nil {
 		if !d.lastOpenWarn {
-			log.Printf("[INFO] dl1x5: waiting for USB display %04x:%04x (not connected or permission denied)", d.vid, d.pid)
+			if d.pid == 0 {
+				log.Printf("[INFO] dl1x5: waiting for any DisplayLink USB display (%04x:*) (not connected or permission denied)", d.vid)
+			} else {
+				log.Printf("[INFO] dl1x5: waiting for USB display %04x:%04x (not connected or permission denied)", d.vid, d.pid)
+			}
 			d.lastOpenWarn = true
 		}
 		C.libusb_exit(d.ctx)
 		d.ctx = nil
 		return false
+	}
+	actualPID := uint16(foundPID)
+	if d.pid == 0 && actualPID != 0 {
+		if prof, ok := knownProfiles[usbKey{d.vid, actualPID}]; ok {
+			d.profile = prof
+			d.timings = prof.Timings
+		} else {
+			d.profile.Name = fmt.Sprintf("DisplayLink DL-1x5 (%04x:%04x)", d.vid, actualPID)
+			d.profile.PID = actualPID
+		}
 	}
 	d.lastOpenWarn = false
 	d.handle = h
@@ -298,7 +337,7 @@ func (d *DL1x5Driver) Open() bool {
 		return false
 	}
 
-	if _, known := knownProfiles[usbKey{d.vid, d.pid}]; !known {
+	if _, known := knownProfiles[usbKey{d.vid, actualPID}]; !known {
 		if edid := d.readEDIDLocked(); edid != nil {
 			if parsed := parseEDIDDTD(edid); parsed != nil {
 				d.timings = *parsed
