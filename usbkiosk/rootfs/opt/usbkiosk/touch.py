@@ -88,23 +88,30 @@ class TouchForwarder:
             return
 
         try:
+            last_err = None
             while not self._stop.is_set():
                 dev_path = find_touch_event_device()
                 if not dev_path or not os.path.exists(dev_path):
                     time.sleep(2.0)
                     continue
-                self._serve_device(dev_path, dpy, x11, xtst)
-                if not self._stop.is_set():
-                    time.sleep(1.0)
+                err = self._serve_device(dev_path, dpy, x11, xtst)
+                if err:
+                    if err != last_err:
+                        LOG.warning("Could not open %s: %s (if EPERM on HAOS, disable Protection Mode)", dev_path, err)
+                        last_err = err
+                    time.sleep(5.0)
+                else:
+                    last_err = None
+                    if not self._stop.is_set():
+                        time.sleep(1.0)
         finally:
             x11.XCloseDisplay(dpy)
 
-    def _serve_device(self, dev_path: str, dpy, x11, xtst) -> None:
+    def _serve_device(self, dev_path: str, dpy, x11, xtst) -> str | None:
         try:
             fd = os.open(dev_path, os.O_RDONLY | os.O_NONBLOCK)
         except OSError as e:
-            LOG.warning("Could not open %s: %s", dev_path, e)
-            return
+            return str(e)
 
         try:
             try:
