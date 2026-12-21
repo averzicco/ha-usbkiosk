@@ -43,6 +43,7 @@ jobs:
         uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
+          queries: ${{ matrix.language == 'go' && 'security-and-quality' || 'security-extended' }}
           build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
 
       - name: Build Go module for CodeQL
