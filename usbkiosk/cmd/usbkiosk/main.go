@@ -365,7 +365,7 @@ func (a *KioskApp) startXvfb() (*os.File, []byte, int, bool, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	f, err := os.OpenFile(fbFile, os.O_RDWR, 0)
+	f, err := os.Open(fbFile)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -377,7 +377,7 @@ func (a *KioskApp) startXvfb() (*os.File, []byte, int, bool, error) {
 	fbSize := int(st.Size())
 	if fbSize < expectedFB {
 		f.Close()
-		return nil, nil, 0, false, fmt.Errorf("Xvfb framebuffer too small (%d < %d)", fbSize, expectedFB)
+		return nil, nil, 0, false, fmt.Errorf("xvfb framebuffer too small (%d < %d)", fbSize, expectedFB)
 	}
 	mm, err := syscall.Mmap(int(f.Fd()), 0, fbSize, syscall.PROT_READ, syscall.MAP_SHARED)
 	if err != nil {

@@ -84,6 +84,11 @@ func (c *ChromiumController) Start() error {
 	return c.startLocked()
 }
 
+func sanitizeLog(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	return strings.ReplaceAll(s, "\n", "")
+}
+
 func (c *ChromiumController) startLocked() error {
 	profileDir := filepath.Join(c.dataDir, "chrome-profile")
 	if err := os.MkdirAll(profileDir, 0o755); err != nil {
@@ -125,7 +130,7 @@ func (c *ChromiumController) startLocked() error {
 	}
 	c.cmd = cmd
 	go func(p *exec.Cmd) { _ = p.Wait() }(cmd)
-	log.Printf("[INFO] browser: started Chromium (%s) -> %s", chromeBin, c.url)
+	log.Printf("[INFO] browser: started Chromium (%s) -> %s", chromeBin, sanitizeLog(c.url))
 	return nil
 }
 
@@ -300,7 +305,7 @@ func (c *ChromiumController) Navigate(newURL string) bool {
 	c.mu.Unlock()
 
 	if _, err := c.CDPSendFn("Page.navigate", map[string]any{"url": newURL}); err == nil {
-		log.Printf("[INFO] browser: navigated to %s", newURL)
+		log.Printf("[INFO] browser: navigated to %s", sanitizeLog(newURL))
 		return true
 	}
 	c.mu.Lock()
