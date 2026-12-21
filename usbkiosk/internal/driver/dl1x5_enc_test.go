@@ -150,3 +150,21 @@ func TestDL1x5ProtocolHelpers(t *testing.T) {
 		t.Fatal("expected nil for invalid EDID")
 	}
 }
+
+func FuzzParseEDIDDTD(f *testing.F) {
+	edid := make([]byte, 128)
+	copy(edid[0:8], []byte{0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00})
+	edid[54] = byte(7109 & 0xFF)
+	edid[55] = byte(7109 >> 8)
+	edid[56] = 0x00
+	edid[57] = 0xA0
+	edid[58] = 0x50
+	edid[59] = 0x20
+	edid[60] = 0x17
+	edid[61] = 0x30
+	f.Add(edid)
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		parseEDIDDTD(data)
+	})
+}

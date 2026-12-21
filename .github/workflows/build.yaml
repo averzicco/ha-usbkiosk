@@ -32,11 +32,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libusb-1.0-0-dev libx11-dev libxtst-dev pkg-config xvfb
 
-      - name: Run go vet and unit/E2E tests with race detector & coverage
+      - name: Run go vet, staticcheck, and unit/E2E tests with race detector & coverage
         working-directory: usbkiosk
         run: |
           go vet ./...
+          go install honnef.co/go/tools/cmd/staticcheck@latest
+          staticcheck ./...
           go test -race -coverprofile=coverage.out -covermode=atomic -v ./...
+          go test -fuzz=FuzzParseHIDTouchDescriptor -fuzztime=3s ./internal/touch
+          go test -fuzz=FuzzParseHIDConfigDescriptor -fuzztime=3s ./internal/touch
+          go test -fuzz=FuzzParseEDIDDTD -fuzztime=3s ./internal/driver
           {
             echo "### Go Test Coverage"
             echo '```text'
@@ -93,7 +98,8 @@ jobs:
           context: usbkiosk
           platforms: ${{ matrix.platform }}
           push: ${{ github.event_name != 'pull_request' }}
-          sbom: true
+          load: ${{ github.event_name == 'pull_request' && matrix.arch == 'amd64' }}
+          sbom: ${{ github.event_name != 'pull_request' }}
           tags: |
             ghcr.io/${{ steps.meta.outputs.owner }}/ha-usbkiosk-${{ matrix.arch }}:${{ steps.meta.outputs.version }}
             ghcr.io/${{ steps.meta.outputs.owner }}/ha-usbkiosk-${{ matrix.arch }}:latest
@@ -104,6 +110,33 @@ jobs:
             BUILD_FROM=${{ matrix.base }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Container runtime smoke test (amd64 PR)
+        if: github.event_name == 'pull_request' && matrix.arch == 'amd64'
+        env:
+          IMAGE_TAG: ghcr.io/${{ steps.meta.outputs.owner }}/ha-usbkiosk-amd64:${{ steps.meta.outputs.version }}
+        run: |
+          TMPDATA=$(mktemp -d)
+          cat > "$TMPDATA/options.json" <<'EOF'
+          {"url":"http://127.0.0.1:8765/api/status","api_port":8765,"mqtt_enabled":false,"hide_cursor":true}
+          EOF
+          docker run -d --name usbkiosk-smoke -p 18765:8765 -v "$TMPDATA:/data" "$IMAGE_TAG"
+          cleanup() {
+            echo "--- container logs ---"
+            docker logs usbkiosk-smoke || true
+            docker rm -f usbkiosk-smoke >/dev/null 2>&1 || true
+            rm -rf "$TMPDATA"
+          }
+          trap cleanup EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18765/api/status | grep -q '"ok":true'; then
+              echo "REST API healthy!"
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18765/api/status | grep -q '"ok":true'
+          docker stop -t 5 usbkiosk-smoke
 
       - name: Install Cosign
         if: github.event_name != 'pull_request'

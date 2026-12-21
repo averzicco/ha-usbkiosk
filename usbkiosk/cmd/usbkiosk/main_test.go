@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/averzicco/ha-usbkiosk/internal/config"
 )
@@ -151,5 +152,42 @@ func TestRESTAPIBearerAuth(t *testing.T) {
 	h.ServeHTTP(rec7, req7)
 	if rec7.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405, got %d", rec7.Code)
+	}
+}
+
+func TestIdleLifecycleDeterministic(t *testing.T) {
+	opts := config.Defaults()
+	opts.Brightness = 1
+	opts.IdleDimSeconds = 60
+	opts.IdleDimBrightness = 4
+	opts.IdleBlankSeconds = 300
+	opts.InvertBrightness = false
+	fd := &fakeDriver{connected: true, brightness: 1}
+	app := NewKioskApp(opts, fd)
+
+	t0 := app.lastActivity
+
+	// Before idleDim -> unchanged
+	app.checkIdle(t0.Add(30 * time.Second))
+	if app.dimmed || fd.blanked || fd.brightness != 1 {
+		t.Fatalf("unexpected state at 30s: dimmed=%v blanked=%v brightness=%d", app.dimmed, fd.blanked, fd.brightness)
+	}
+
+	// At idleDim (60s) -> dims to 4
+	app.checkIdle(t0.Add(60 * time.Second))
+	if !app.dimmed || fd.blanked || fd.brightness != 4 {
+		t.Fatalf("expected dimmed=true brightness=4 at 60s, got dimmed=%v blanked=%v brightness=%d", app.dimmed, fd.blanked, fd.brightness)
+	}
+
+	// At idleBlank (300s) -> blanks display
+	app.checkIdle(t0.Add(300 * time.Second))
+	if !fd.blanked {
+		t.Fatal("expected blanked=true at 300s")
+	}
+
+	// Wake from blank -> unblanks and restores desired brightness (1)
+	app.SetBlank(false)
+	if fd.blanked || app.dimmed || fd.brightness != 1 {
+		t.Fatalf("expected awake with brightness=1, got blanked=%v dimmed=%v brightness=%d", fd.blanked, app.dimmed, fd.brightness)
 	}
 }

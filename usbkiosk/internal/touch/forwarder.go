@@ -134,6 +134,41 @@ func scaleCoord(raw, minV, maxV, size int) int {
 	return v
 }
 
+type pointerSink interface {
+	Move(x, y int)
+	Button(button int, down bool)
+	Flush()
+}
+
+type touchState struct {
+	touchDown      bool
+	swallowUntilUp bool
+}
+
+func (s *touchState) apply(blanked bool, onWake func(), sink pointerSink, x, y int, moved, hasTip, tip bool) {
+	if blanked {
+		if hasTip && tip {
+			onWake()
+			s.swallowUntilUp = true
+		}
+		return
+	}
+	if s.swallowUntilUp {
+		if hasTip && !tip {
+			s.swallowUntilUp = false
+		}
+		return
+	}
+	if moved {
+		sink.Move(x, y)
+	}
+	if hasTip && tip != s.touchDown {
+		s.touchDown = tip
+		sink.Button(1, s.touchDown)
+	}
+	sink.Flush()
+}
+
 func (f *Forwarder) serveUSBHID(ctx context.Context, vid, pid uint16, xtest *XTestClient) bool {
 	dev := NewUSBHIDDevice(vid, pid)
 	if !dev.Open() {
@@ -150,8 +185,7 @@ func (f *Forwarder) serveUSBHID(ctx context.Context, vid, pid uint16, xtest *XTe
 		minY, maxY = 0, 4095
 	}
 
-	touchDown := false
-	swallowUntilUp := false
+	var state touchState
 
 	for ctx.Err() == nil {
 		tip, rawX, rawY, ok, err := dev.ReadEvent(200)
@@ -166,27 +200,7 @@ func (f *Forwarder) serveUSBHID(ctx context.Context, vid, pid uint16, xtest *XTe
 		f.onActivity()
 		curX := scaleCoord(rawX, minX, maxX, f.drv.Width())
 		curY := scaleCoord(rawY, minY, maxY, f.drv.Height())
-
-		if f.drv.Blanked() {
-			if tip {
-				f.onWake()
-				swallowUntilUp = true
-			}
-			continue
-		}
-		if swallowUntilUp {
-			if !tip {
-				swallowUntilUp = false
-			}
-			continue
-		}
-
-		xtest.Move(curX, curY)
-		if tip != touchDown {
-			touchDown = tip
-			xtest.Button(1, touchDown)
-		}
-		xtest.Flush()
+		state.apply(f.drv.Blanked(), f.onWake, xtest, curX, curY, true, true, tip)
 	}
 	return true
 }
@@ -220,11 +234,10 @@ func (f *Forwarder) serveEvdev(ctx context.Context, cand *EvdevCandidate, xtest 
 	evSize := int(unsafe.Sizeof(inputEvent{}))
 	buf := make([]byte, evSize*32)
 	curX, curY := f.drv.Width()/2, f.drv.Height()/2
-	touchDown := false
+	var state touchState
 	hasPendingDown := false
 	pendingDown := false
 	moved := false
-	swallowUntilUp := false
 
 	for ctx.Err() == nil {
 		n, err := syscall.Read(fd, buf)
@@ -263,33 +276,9 @@ func (f *Forwarder) serveEvdev(ctx context.Context, cand *EvdevCandidate, xtest 
 				}
 			case evSyn:
 				if code == 0 {
-					if f.drv.Blanked() {
-						if hasPendingDown && pendingDown {
-							f.onWake()
-							swallowUntilUp = true
-						}
-						hasPendingDown = false
-						moved = false
-						continue
-					}
-					if swallowUntilUp {
-						if hasPendingDown && !pendingDown {
-							swallowUntilUp = false
-						}
-						hasPendingDown = false
-						moved = false
-						continue
-					}
-					if moved {
-						xtest.Move(curX, curY)
-						moved = false
-					}
-					if hasPendingDown && pendingDown != touchDown {
-						touchDown = pendingDown
-						xtest.Button(1, touchDown)
-					}
+					state.apply(f.drv.Blanked(), f.onWake, xtest, curX, curY, moved, hasPendingDown, pendingDown)
 					hasPendingDown = false
-					xtest.Flush()
+					moved = false
 				}
 			}
 		}
