@@ -125,7 +125,7 @@ jobs:
             echo "--- container logs ---"
             docker logs usbkiosk-smoke || true
             docker rm -f usbkiosk-smoke >/dev/null 2>&1 || true
-            rm -rf "$TMPDATA"
+            sudo rm -rf "$TMPDATA" || true
           }
           trap cleanup EXIT
           for _ in $(seq 1 30); do
