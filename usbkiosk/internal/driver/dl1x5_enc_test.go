@@ -95,3 +95,58 @@ func TestDiffEncodeChunkedFlush(t *testing.T) {
 		t.Fatalf("expected >= 2 chunks, got %d", calls)
 	}
 }
+
+func TestDL1x5ProtocolHelpers(t *testing.T) {
+	// Verify LFSR16 deterministic output (0 steps = 0xFFFF, 1 step = 0xFFFE)
+	if got := lfsr16(0); got != 0xFFFF {
+		t.Fatalf("lfsr16(0) = 0x%04x, want 0xFFFF", got)
+	}
+	if got := lfsr16(1); got != 0xFFFE {
+		t.Fatalf("lfsr16(1) = 0x%04x, want 0xFFFE", got)
+	}
+
+	// Modeset packet starts with unlock (0xFF=0x00) and ends with commit + terminator
+	ms := buildModesetPacket(mimoVueHDTimings)
+	if !bytes.HasPrefix(ms, []byte{0xAF, 0x20, 0xFF, 0x00}) {
+		t.Fatalf("modeset missing unlock prefix: %x", ms[:8])
+	}
+	if !bytes.HasSuffix(ms, []byte{0xAF, 0x20, 0xFF, 0xFF, 0xAF, 0xA0}) {
+		t.Fatalf("modeset missing commit/terminator suffix: %x", ms[len(ms)-8:])
+	}
+
+	// Blank/unblank packets write reg 0x1F = 0x04 / 0x00
+	if !bytes.Contains(buildBlankPacket(true), []byte{0xAF, 0x20, 0x1F, 0x04}) {
+		t.Fatal("blank(true) missing 0x1F=0x04")
+	}
+	if !bytes.Contains(buildBlankPacket(false), []byte{0xAF, 0x20, 0x1F, 0x00}) {
+		t.Fatal("blank(false) missing 0x1F=0x00")
+	}
+
+	// Parse a valid 128-byte EDID for 1280x800 @ 71090 kHz
+	edid := make([]byte, 128)
+	copy(edid[0:8], []byte{0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00})
+	// pclk = 7109 (71090 kHz) LE at 54..55
+	edid[54] = byte(7109 & 0xFF)
+	edid[55] = byte(7109 >> 8)
+	// hact=1280 (0x500), hblank=160 (0x0A0)
+	edid[56] = 0x00
+	edid[57] = 0xA0
+	edid[58] = 0x50
+	// vact=800 (0x320), vblank=23 (0x017)
+	edid[59] = 0x20
+	edid[60] = 0x17
+	edid[61] = 0x30
+	// hso=20, hsw=30, vso=3, vsw=5
+	edid[62] = 20
+	edid[63] = 30
+	edid[64] = (3 << 4) | 5
+	edid[65] = 0
+
+	parsed := parseEDIDDTD(edid)
+	if parsed == nil || *parsed != mimoVueHDTimings {
+		t.Fatalf("parsed EDID = %+v, want %+v", parsed, mimoVueHDTimings)
+	}
+	if parseEDIDDTD([]byte("invalid")) != nil {
+		t.Fatal("expected nil for invalid EDID")
+	}
+}

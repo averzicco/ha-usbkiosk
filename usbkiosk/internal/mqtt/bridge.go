@@ -42,13 +42,15 @@ func readSupervisorToken() string {
 	return ""
 }
 
+var supervisorMQTTURL = "http://supervisor/services/mqtt"
+
 func FetchSupervisorMQTT() *SupervisorMQTT {
 	token := readSupervisorToken()
 	if token == "" {
 		log.Printf("[INFO] mqtt: SUPERVISOR_TOKEN not found; skipping Supervisor MQTT auto-discovery")
 		return nil
 	}
-	req, err := http.NewRequest("GET", "http://supervisor/services/mqtt", nil)
+	req, err := http.NewRequest("GET", supervisorMQTTURL, nil)
 	if err != nil {
 		return nil
 	}

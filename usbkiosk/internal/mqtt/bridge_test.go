@@ -1,6 +1,8 @@
 package mqtt
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	paho "github.com/eclipse/paho.mqtt.golang"
@@ -80,5 +82,38 @@ func TestMQTTDiscoveryAndCommands(t *testing.T) {
 	b.HandleMessage("usbkiosk/hallway_kiosk/reload/set", "PRESS")
 	if !reloaded {
 		t.Fatal("expected reloaded=true")
+	}
+
+	// Verify PublishState publishes all 4 state topics when connected
+	b.connected = true
+	b.pub = fp
+	b.PublishState(true, true, 2, "http://ha:8123/home")
+	if fp.published["usbkiosk/hallway_kiosk/usb_connected/state"] != "ON" ||
+		fp.published["usbkiosk/hallway_kiosk/screen/state"] != "OFF" ||
+		fp.published["usbkiosk/hallway_kiosk/brightness/state"] != "2" ||
+		fp.published["usbkiosk/hallway_kiosk/url/state"] != "http://ha:8123/home" {
+		t.Fatalf("unexpected published state: %+v", fp.published)
+	}
+}
+
+func TestFetchSupervisorMQTT(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-sup-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":"ok","data":{"host":"core-mosquitto","port":1883,"username":"addons","password":"secret"}}`))
+	}))
+	defer srv.Close()
+
+	origURL := supervisorMQTTURL
+	supervisorMQTTURL = srv.URL
+	defer func() { supervisorMQTTURL = origURL }()
+	t.Setenv("SUPERVISOR_TOKEN", "test-sup-token")
+
+	got := FetchSupervisorMQTT()
+	if got == nil || got.Host != "core-mosquitto" || got.Port != 1883 || got.Username != "addons" {
+		t.Fatalf("unexpected SupervisorMQTT: %+v", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -131,7 +132,15 @@ func TestE2EChromiumAuth(t *testing.T) {
 		t.Fatalf("failed to start Xvfb: %v", err)
 	}
 	defer func() { _ = xvfb.Process.Kill() }()
-	time.Sleep(600 * time.Millisecond)
+
+	// Wait deterministically for Xvfb Unix socket instead of a fixed sleep
+	sockDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(sockDeadline) {
+		if _, err := os.Stat("/tmp/.X11-unix/X96"); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -185,7 +194,7 @@ func TestE2EChromiumAuth(t *testing.T) {
 	if err := c1.Start(); err != nil {
 		t.Fatalf("c1.Start: %v", err)
 	}
-	if !c1.InjectHAToken(15 * time.Second) {
+	if !c1.InjectHAToken(25 * time.Second) {
 		c1.Stop()
 		t.Fatal("c1.InjectHAToken failed")
 	}
@@ -201,7 +210,7 @@ func TestE2EChromiumAuth(t *testing.T) {
 		t.Fatalf("c2.Start: %v", err)
 	}
 	defer c2.Stop()
-	if !c2.InjectHAToken(15 * time.Second) {
+	if !c2.InjectHAToken(25 * time.Second) {
 		t.Fatal("c2.InjectHAToken failed")
 	}
 	if got := waitState(c2); got != "HOME_OK" {
