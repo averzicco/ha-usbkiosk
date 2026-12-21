@@ -167,12 +167,10 @@ func ParseHIDTouchDescriptor(desc []byte) *ReportLayout {
 					}
 					for idx := 0; idx < g.reportCount; idx++ {
 						var up usagePair
-						if len(expanded) > 0 {
-							if idx < len(expanded) {
-								up = expanded[idx]
-							} else {
-								up = expanded[len(expanded)-1]
-							}
+						if idx < len(expanded) {
+							up = expanded[idx]
+						} else if len(expanded) > 0 {
+							up = expanded[len(expanded)-1]
 						}
 						fs := FieldSpec{
 							BitOffset:  curBit + idx*g.reportSize,

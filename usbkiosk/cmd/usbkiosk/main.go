@@ -365,7 +365,7 @@ func (a *KioskApp) startXvfb() (*os.File, []byte, int, bool, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	f, err := os.OpenFile(fbFile, os.O_RDWR, 0)
+	f, err := os.Open(fbFile)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -377,7 +377,7 @@ func (a *KioskApp) startXvfb() (*os.File, []byte, int, bool, error) {
 	fbSize := int(st.Size())
 	if fbSize < expectedFB {
 		f.Close()
-		return nil, nil, 0, false, fmt.Errorf("Xvfb framebuffer too small (%d < %d)", fbSize, expectedFB)
+		return nil, nil, 0, false, fmt.Errorf("xvfb framebuffer too small (%d < %d)", fbSize, expectedFB)
 	}
 	mm, err := syscall.Mmap(int(f.Fd()), 0, fbSize, syscall.PROT_READ, syscall.MAP_SHARED)
 	if err != nil {
@@ -394,6 +394,32 @@ func (a *KioskApp) startXvfb() (*os.File, []byte, int, bool, error) {
 	swapBytes := byteOrder == 0
 	log.Printf("[INFO] usbkiosk: Xvfb ready (%dx%dx16, swap_bytes=%v)", a.drv.Width(), a.drv.Height(), swapBytes)
 	return f, mm, pixelOffset, swapBytes, nil
+}
+
+func (a *KioskApp) checkIdle(now time.Time) {
+	idleDim := time.Duration(a.opts.IdleDimSeconds) * time.Second
+	idleBlank := time.Duration(a.opts.IdleBlankSeconds) * time.Second
+
+	a.mu.Lock()
+	idleElapsed := now.Sub(a.lastActivity)
+	isDimmed := a.dimmed
+	dimLvl := a.idleDimBrightness
+	a.mu.Unlock()
+
+	if idleDim > 0 && !a.drv.Blanked() && !isDimmed &&
+		idleElapsed >= idleDim && (idleBlank <= 0 || idleElapsed < idleBlank) {
+		log.Printf("[INFO] usbkiosk: idle for %v -> dimming brightness to %d", idleDim, dimLvl)
+		a.mu.Lock()
+		a.dimmed = true
+		a.mu.Unlock()
+		a.drv.SetBrightness(a.toHWBrightness(dimLvl))
+		a.publishState()
+	}
+
+	if idleBlank > 0 && !a.drv.Blanked() && idleElapsed >= idleBlank {
+		log.Printf("[INFO] usbkiosk: idle for %v -> blanking display", idleBlank)
+		a.SetBlank(true)
+	}
 }
 
 func (a *KioskApp) Run(ctx context.Context) int {
@@ -466,8 +492,6 @@ func (a *KioskApp) Run(ctx context.Context) int {
 	}()
 
 	frameInterval := time.Second / time.Duration(a.opts.FPS)
-	idleDim := time.Duration(a.opts.IdleDimSeconds) * time.Second
-	idleBlank := time.Duration(a.opts.IdleBlankSeconds) * time.Second
 	var lastReconnect time.Time
 	var lastHealth time.Time
 
@@ -493,26 +517,7 @@ func (a *KioskApp) Run(ctx context.Context) int {
 			continue
 		}
 
-		a.mu.Lock()
-		idleElapsed := time.Since(a.lastActivity)
-		isDimmed := a.dimmed
-		dimLvl := a.idleDimBrightness
-		a.mu.Unlock()
-
-		if idleDim > 0 && !a.drv.Blanked() && !isDimmed &&
-			idleElapsed >= idleDim && (idleBlank <= 0 || idleElapsed < idleBlank) {
-			log.Printf("[INFO] usbkiosk: idle for %v -> dimming brightness to %d", idleDim, dimLvl)
-			a.mu.Lock()
-			a.dimmed = true
-			a.mu.Unlock()
-			a.drv.SetBrightness(a.toHWBrightness(dimLvl))
-			a.publishState()
-		}
-
-		if idleBlank > 0 && !a.drv.Blanked() && idleElapsed >= idleBlank {
-			log.Printf("[INFO] usbkiosk: idle for %v -> blanking display", idleBlank)
-			a.SetBlank(true)
-		}
+		a.checkIdle(t0)
 
 		if !a.drv.Blanked() {
 			if !a.drv.PushFrame(currPixels, swapBytes) {
