@@ -1,5 +1,10 @@
 # Home Assistant USB Kiosk (`ha-usbkiosk`)
 
+[![Test & Build](https://github.com/averzicco/ha-usbkiosk/actions/workflows/build.yaml/badge.svg)](https://github.com/averzicco/ha-usbkiosk/actions/workflows/build.yaml)
+[![CodeQL](https://github.com/averzicco/ha-usbkiosk/actions/workflows/codeql.yaml/badge.svg)](https://github.com/averzicco/ha-usbkiosk/actions/workflows/codeql.yaml)
+[![Latest Release](https://img.shields.io/github/v/release/averzicco/ha-usbkiosk)](https://github.com/averzicco/ha-usbkiosk/releases)
+[![License: MIT](https://img.shields.io/github/license/averzicco/ha-usbkiosk)](LICENSE)
+
 [![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Faverzicco%2Fha-usbkiosk)
 
 A **Home Assistant OS (HAOS) App / Add-on** that drives **USB touchscreens** (starting with **DisplayLink DL-1x5** panels) **100% in userspace** — a single compiled Go binary + Chromium/Xvfb with **zero kernel drivers**, **Protection Mode ON**, and **prebuilt, Cosign-signed multi-arch images** (`aarch64` + `amd64`).
