@@ -32,11 +32,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libusb-1.0-0-dev libx11-dev libxtst-dev pkg-config xvfb
 
-      - name: Run go vet and unit/E2E tests with race detector
+      - name: Run go vet and unit/E2E tests with race detector & coverage
         working-directory: usbkiosk
         run: |
           go vet ./...
-          go test -race -v ./...
+          go test -race -coverprofile=coverage.out -covermode=atomic -v ./...
+          {
+            echo "### Go Test Coverage"
+            echo '```text'
+            go tool cover -func=coverage.out
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run govulncheck
         working-directory: usbkiosk
