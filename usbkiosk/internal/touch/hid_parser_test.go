@@ -122,7 +122,7 @@ type fakePointerSink struct {
 }
 
 func (s *fakePointerSink) Move(x, y int)            { s.moves = append(s.moves, [2]int{x, y}) }
-func (s *fakePointerSink) Button(_ int, down bool)  { s.buttons = append(s.buttons, down) }
+func (s *fakePointerSink) Button(_ uint, down bool) { s.buttons = append(s.buttons, down) }
 func (s *fakePointerSink) Flush()                   { s.flushes++ }
 
 func TestTouchStateMachine(t *testing.T) {

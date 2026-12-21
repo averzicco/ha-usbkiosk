@@ -136,7 +136,7 @@ func scaleCoord(raw, minV, maxV, size int) int {
 
 type pointerSink interface {
 	Move(x, y int)
-	Button(button int, down bool)
+	Button(button uint, down bool)
 	Flush()
 }
 
