@@ -99,3 +99,18 @@ B: PROP=2
 		t.Fatalf("unexpected candidate: %+v", cand)
 	}
 }
+
+func TestScaleCoord(t *testing.T) {
+	if v := scaleCoord(0, 0, 3839, 1280); v != 0 {
+		t.Fatalf("got %d, want 0", v)
+	}
+	if v := scaleCoord(3839, 0, 3839, 1280); v != 1279 {
+		t.Fatalf("got %d, want 1279", v)
+	}
+	if v := scaleCoord(9999, 0, 3839, 1280); v != 1279 {
+		t.Fatalf("expected clamped 1279, got %d", v)
+	}
+	if v := scaleCoord(-10, 0, 3839, 1280); v != 0 {
+		t.Fatalf("expected clamped 0, got %d", v)
+	}
+}

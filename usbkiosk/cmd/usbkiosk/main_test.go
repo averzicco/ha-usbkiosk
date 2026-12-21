@@ -126,4 +126,30 @@ func TestRESTAPIBearerAuth(t *testing.T) {
 	if rec4.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for file:// URL, got %d", rec4.Code)
 	}
+
+	// POST /api/brightness & /api/blank with valid token -> 200
+	req5 := httptest.NewRequest(http.MethodPost, "/api/brightness", strings.NewReader(`{"level":3}`))
+	req5.Header.Set("Authorization", "Bearer super-secret-api-token")
+	rec5 := httptest.NewRecorder()
+	h.ServeHTTP(rec5, req5)
+	if rec5.Code != http.StatusOK || fd.brightness != 3 {
+		t.Fatalf("expected 200 & brightness=3, got %d & %d", rec5.Code, fd.brightness)
+	}
+
+	req6 := httptest.NewRequest(http.MethodPost, "/api/blank", strings.NewReader(`{"blank":true}`))
+	req6.Header.Set("Authorization", "Bearer super-secret-api-token")
+	rec6 := httptest.NewRecorder()
+	h.ServeHTTP(rec6, req6)
+	if rec6.Code != http.StatusOK || !fd.blanked {
+		t.Fatalf("expected 200 & blanked=true, got %d & %v", rec6.Code, fd.blanked)
+	}
+
+	// Wrong HTTP method -> 405
+	req7 := httptest.NewRequest(http.MethodGet, "/api/blank", nil)
+	req7.Header.Set("Authorization", "Bearer super-secret-api-token")
+	rec7 := httptest.NewRecorder()
+	h.ServeHTTP(rec7, req7)
+	if rec7.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405, got %d", rec7.Code)
+	}
 }
