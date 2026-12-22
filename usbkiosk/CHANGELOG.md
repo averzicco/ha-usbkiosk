@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+- Add Home Assistant UI translations (`usbkiosk/translations/en.yaml`) for all configuration options and the optional `8765/tcp` REST API port mapping.
+- Expand `DOCS.md` with Quick Start (`ha_token` setup), hardware compatibility notes, missing MQTT options, REST API `curl` examples, example automations, and Troubleshooting.
+- Remove redundant `api_port` option from `config.yaml` (external port mapping is managed by the Home Assistant Network tab; container bind port defaults to `8765`).
+- Tag MQTT Discovery entities with `entity_category` (`diagnostic` for USB connection, `config` for reload and URL) and remove stale `sw_version` fallback.
+- Resolve all CodeQL security and quality findings (log-injection sanitization in `chromium.go`, read-only Xvfb framebuffer open in `main.go`, HID parser check simplification).
+- Unify evdev and USB HID tap-to-wake logic in `touch.TouchState`, add fuzz tests for HID/EDID parsers, `staticcheck`, container runtime smoke test, and in-process virtual DL-1x5 display + XTest touch E2E tests.
+
 ## 0.4.0
 - Auto-detect any DisplayLink DL-1x5 display (`17e9:*`, leave `usb_pid` empty) and any standard USB HID Digitizer touchscreen via sysfs report descriptor scanning.
 - Eliminate CodeQL `go/unsafe-quoting` alert by using base64 `atob(...)` for `ha_token` injection.
