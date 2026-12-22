@@ -72,6 +72,14 @@ func NewChromiumController(width, height int, zoom float64, initialURL, haToken 
 	return c
 }
 
+func (c *ChromiumController) SetCDPPort(port int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if port > 0 {
+		c.cdpPort = port
+	}
+}
+
 func (c *ChromiumController) URL() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()

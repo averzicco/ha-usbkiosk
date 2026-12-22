@@ -248,6 +248,7 @@ func TestE2EVirtualDisplayAndTouch(t *testing.T) {
 
 	vdrv := newVirtualDL1x5Display(1280, 800)
 	app := NewKioskApp(opts, vdrv)
+	app.chrome.SetCDPPort(9225)
 
 	fbFile, fbMM, pixelOffset, swapBytes, err := app.startXvfb()
 	if err != nil {
