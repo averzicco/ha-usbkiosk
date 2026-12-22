@@ -25,11 +25,12 @@ import (
 	"github.com/averzicco/ha-usbkiosk/internal/touch"
 )
 
-const (
+var (
 	displayNum = ":99"
 	fbDir      = "/tmp/xvfb_usbkiosk"
-	appVersion = "0.4.0"
 )
+
+const appVersion = "0.4.0"
 
 func isAllowedURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
