@@ -108,6 +108,27 @@ func TestApplyColorScheme(t *testing.T) {
 	}
 }
 
+func TestSetDimOverlay(t *testing.T) {
+	ctrl := NewChromiumController(1280, 800, 1.0, "http://ha:8123", "", true, ":99", t.TempDir())
+	var gotExpr string
+	ctrl.CDPSendFn = func(method string, params map[string]any) (map[string]any, error) {
+		if method != "Runtime.evaluate" {
+			t.Fatalf("unexpected method %q", method)
+		}
+		gotExpr = params["expression"].(string)
+		return map[string]any{}, nil
+	}
+	if !ctrl.SetDimOverlay(1.5) {
+		t.Fatal("SetDimOverlay(1.5) failed")
+	}
+	if !strings.Contains(gotExpr, "__usbkiosk_dim_overlay") || !strings.Contains(gotExpr, "opacity = '1.00'") || !strings.Contains(gotExpr, "pointer-events:none") {
+		t.Fatalf("unexpected overlay script: %s", gotExpr)
+	}
+	if !ctrl.SetDimOverlay(-0.5) || !strings.Contains(gotExpr, "opacity = '0.00'") {
+		t.Fatalf("expected clamped opacity 0.00, got: %s", gotExpr)
+	}
+}
+
 func TestE2EChromiumAuth(t *testing.T) {
 	if _, err := exec.LookPath("Xvfb"); err != nil {
 		t.Skip("Xvfb not installed")

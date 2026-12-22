@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+- Add configurable `idle_dim_opacity` (default `0.7`) software black overlay in Chromium via CDP (`pointer-events:none`) that stacks on top of hardware HID dimming for deeper dimming on panels with coarse backlight steps.
+- Push a solid-black DL-1x5 RL16 frame before sending `reg 0x1F = 0x04` on `SetBlank(true)` so panels that ignore sync powerdown turn black instead of freezing the last image; force a full redraw on wake.
+
 ## 0.4.1
 - Add Home Assistant UI translations (`usbkiosk/translations/en.yaml`) for all configuration options and the optional `8765/tcp` REST API port mapping.
 - Expand `DOCS.md` with Quick Start (`ha_token` setup), hardware compatibility notes, missing MQTT options, REST API `curl` examples, example automations, and Troubleshooting.

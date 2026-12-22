@@ -41,6 +41,12 @@ configuration:
     name: Idle Dim Brightness
     description: >-
       Backlight level used while idle-dimmed (0-4).
+  idle_dim_opacity:
+    name: Idle Dim Software Overlay (0.0-1.0)
+    description: >-
+      Opacity of the black CSS overlay applied on top of hardware dimming
+      (0.0 = off, 0.7 = 70% darker, 1.0 = black). Useful on panels whose
+      hardware backlight has coarse steps.
   idle_blank_seconds:
     name: Idle Blank Delay (seconds)
     description: >-

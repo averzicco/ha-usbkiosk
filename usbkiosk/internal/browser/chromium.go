@@ -333,6 +333,33 @@ func (c *ChromiumController) Reload() bool {
 	return c.startLocked() == nil
 }
 
+// SetDimOverlay applies a pointer-events:none black CSS overlay inside Chromium
+// (opacity 0.0 = fully visible, 1.0 = completely black). This provides smooth,
+// deep dimming even on USB panels whose hardware backlight only has coarse steps.
+func (c *ChromiumController) SetDimOverlay(opacity float64) bool {
+	if opacity < 0 {
+		opacity = 0
+	} else if opacity > 1 {
+		opacity = 1
+	}
+	js := fmt.Sprintf(`(() => {
+		let el = document.getElementById('__usbkiosk_dim_overlay');
+		if (!el) {
+			el = document.createElement('div');
+			el.id = '__usbkiosk_dim_overlay';
+			el.style.cssText = 'position:fixed;inset:0;background:#000;pointer-events:none;z-index:2147483647;transition:opacity 0.3s ease;';
+			(document.documentElement || document.body).appendChild(el);
+		}
+		el.style.opacity = '%.2f';
+		return 'ok';
+	})()`, opacity)
+	_, err := c.CDPSendFn("Runtime.evaluate", map[string]any{
+		"expression":    js,
+		"returnByValue": true,
+	})
+	return err == nil
+}
+
 func (c *ChromiumController) stopLocked() {
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = c.cmd.Process.Signal(os.Interrupt)

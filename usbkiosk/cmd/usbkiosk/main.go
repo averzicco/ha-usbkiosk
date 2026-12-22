@@ -30,7 +30,7 @@ var (
 	fbDir      = "/tmp/xvfb_usbkiosk"
 )
 
-const appVersion = "0.4.1"
+const appVersion = "0.4.2"
 
 func isAllowedURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -129,6 +129,7 @@ func (a *KioskApp) RecordActivity() {
 
 	if wasDimmed && a.drv.Connected() && !a.drv.Blanked() {
 		a.drv.SetBrightness(a.toHWBrightness(target))
+		a.chrome.SetDimOverlay(0)
 		a.publishState()
 	}
 }
@@ -142,9 +143,13 @@ func (a *KioskApp) SetBlank(blank bool) bool {
 	target := a.desiredBrightness
 	a.mu.Unlock()
 
+	if blank {
+		a.chrome.SetDimOverlay(1.0)
+	}
 	ok := a.drv.SetBlank(blank)
 	if ok && !blank {
 		a.drv.SetBrightness(a.toHWBrightness(target))
+		a.chrome.SetDimOverlay(0)
 	}
 	a.publishState()
 	return ok
@@ -164,6 +169,7 @@ func (a *KioskApp) SetBrightness(level int) bool {
 	a.mu.Unlock()
 
 	ok := a.drv.SetBrightness(a.toHWBrightness(level))
+	a.chrome.SetDimOverlay(0)
 	a.publishState()
 	return ok
 }
@@ -409,11 +415,12 @@ func (a *KioskApp) checkIdle(now time.Time) {
 
 	if idleDim > 0 && !a.drv.Blanked() && !isDimmed &&
 		idleElapsed >= idleDim && (idleBlank <= 0 || idleElapsed < idleBlank) {
-		log.Printf("[INFO] usbkiosk: idle for %v -> dimming brightness to %d", idleDim, dimLvl)
+		log.Printf("[INFO] usbkiosk: idle for %v -> dimming brightness to %d (overlay %.0f%%)", idleDim, dimLvl, a.opts.IdleDimOpacity*100)
 		a.mu.Lock()
 		a.dimmed = true
 		a.mu.Unlock()
 		a.drv.SetBrightness(a.toHWBrightness(dimLvl))
+		a.chrome.SetDimOverlay(a.opts.IdleDimOpacity)
 		a.publishState()
 	}
 

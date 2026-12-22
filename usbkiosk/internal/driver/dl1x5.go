@@ -189,6 +189,35 @@ func buildBlankPacket(blank bool) []byte {
 	return buf
 }
 
+// buildSolidBlackPacket encodes a full width*height RGB565 black frame using
+// DisplayLink DL-1x5 RL16 (0xAF 0x69) commands so panels that ignore reg 0x1F=0x04
+// still go completely black instead of freezing the last image.
+func buildSolidBlackPacket(width, height int) []byte {
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	totalPixels := width * height
+	var buf []byte
+	for px := 0; px < totalPixels; {
+		run := totalPixels - px
+		if run > 255 {
+			run = 255
+		}
+		addr := uint32(px * 2)
+		buf = append(buf,
+			0xAF, 0x69,
+			byte((addr>>16)&0xFF),
+			byte((addr>>8)&0xFF),
+			byte(addr&0xFF),
+			byte(run),
+			byte(run), 0x00, 0x00,
+		)
+		px += run
+	}
+	buf = append(buf, 0xAF, 0xA0)
+	return buf
+}
+
 // DL1x5Driver drives DisplayLink DL-1x5 USB displays purely in userspace via libusb-1.0.
 type DL1x5Driver struct {
 	mu           sync.Mutex
@@ -412,6 +441,23 @@ func (d *DL1x5Driver) SetBlank(blank bool) bool {
 	if !d.connected {
 		return false
 	}
+	if blank {
+		// Push a solid black RLE frame first so panels that ignore reg 0x1F=0x04
+		// actually turn black instead of freezing the previous image.
+		blackPkt := buildSolidBlackPacket(d.timings.Width, d.timings.Height)
+		const chunk = 64 * 1024
+		for off := 0; off < len(blackPkt); off += chunk {
+			end := off + chunk
+			if end > len(blackPkt) {
+				end = len(blackPkt)
+			}
+			if rc := d.sendBulkLocked(blackPkt[off:end], 2000); rc != 0 {
+				log.Printf("[WARN] dl1x5: black-frame transfer failed (rc=%d); disconnecting", rc)
+				d.closeLocked()
+				return false
+			}
+		}
+	}
 	pkt := buildBlankPacket(blank)
 	if rc := d.sendBulkLocked(pkt, 2000); rc != 0 {
 		log.Printf("[WARN] dl1x5: blank transfer failed (rc=%d); disconnecting", rc)
@@ -420,8 +466,9 @@ func (d *DL1x5Driver) SetBlank(blank bool) bool {
 	}
 	d.blanked = blank
 	if blank {
-		log.Printf("[INFO] dl1x5: hardware blank -> OFF")
+		log.Printf("[INFO] dl1x5: hardware blank -> OFF (black frame sent)")
 	} else {
+		d.fillPrevDirtyLocked()
 		log.Printf("[INFO] dl1x5: hardware blank -> ON")
 	}
 	return true

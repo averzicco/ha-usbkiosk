@@ -151,6 +151,25 @@ func TestDL1x5ProtocolHelpers(t *testing.T) {
 	}
 }
 
+func TestBuildSolidBlackPacket(t *testing.T) {
+	pkt := buildSolidBlackPacket(16, 4) // 64 pixels -> single RL16 run
+	if len(pkt) != 11 {
+		t.Fatalf("expected 11 bytes for 64px black RLE, got %d (%x)", len(pkt), pkt)
+	}
+	if !bytes.Equal(pkt, []byte{0xAF, 0x69, 0x00, 0x00, 0x00, 64, 64, 0x00, 0x00, 0xAF, 0xA0}) {
+		t.Fatalf("unexpected black packet: %x", pkt)
+	}
+
+	// Larger frame splits cleanly into 255-pixel runs + terminator
+	big := buildSolidBlackPacket(1280, 800)
+	if !bytes.HasSuffix(big, []byte{0xAF, 0xA0}) {
+		t.Fatal("solid black packet missing terminator")
+	}
+	if buildSolidBlackPacket(0, 800) != nil {
+		t.Fatal("expected nil for zero width")
+	}
+}
+
 func FuzzParseEDIDDTD(f *testing.F) {
 	edid := make([]byte, 128)
 	copy(edid[0:8], []byte{0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00})
