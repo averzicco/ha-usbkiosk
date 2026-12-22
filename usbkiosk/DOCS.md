@@ -28,7 +28,8 @@ Pure-userspace Home Assistant OS **App (Add-on)** for USB displays — currently
 | `invert_brightness` | Invert brightness scale so `0` is dimmest and `4` is brightest | `false` |
 | `idle_dim_seconds` | Seconds of touch inactivity before dimming to `idle_dim_brightness` (`0` = disabled) | `60` |
 | `idle_dim_brightness` | Backlight level used while idle-dimmed (`0`–`4`) | `4` |
-| `idle_blank_seconds` | Seconds of touch inactivity before DPMS hardware blanking (`0` = disabled) | `300` |
+| `idle_dim_opacity` | Software black overlay opacity applied on top of hardware dimming (`0.0` = off, `0.7` = 70% darker, `1.0` = black) | `0.7` |
+| `idle_blank_seconds` | Seconds of touch inactivity before blanking (sends a solid black frame + DPMS) (`0` = disabled) | `300` |
 | `dark_mode` | Force Chromium `prefers-color-scheme: dark` (Home Assistant dark theme) | `true` |
 | `hide_cursor` | Hide the X11 mouse cursor on the touchscreen via `unclutter` | `true` |
 | `fps` | Maximum frame sync rate (`1`–`30`) | `20` |

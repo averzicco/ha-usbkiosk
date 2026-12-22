@@ -19,6 +19,7 @@ type Options struct {
 	InvertBrightness  bool    `json:"invert_brightness"`
 	IdleDimSeconds    int     `json:"idle_dim_seconds"`
 	IdleDimBrightness int     `json:"idle_dim_brightness"`
+	IdleDimOpacity    float64 `json:"idle_dim_opacity"`
 	IdleBlankSeconds  int     `json:"idle_blank_seconds"`
 	DarkMode          bool    `json:"dark_mode"`
 	HideCursor        bool    `json:"hide_cursor"`
@@ -46,6 +47,7 @@ func Defaults() Options {
 		InvertBrightness:  false,
 		IdleDimSeconds:    60,
 		IdleDimBrightness: 4,
+		IdleDimOpacity:    0.7,
 		IdleBlankSeconds:  300,
 		DarkMode:          true,
 		HideCursor:        true,
@@ -96,6 +98,11 @@ func Load(path string) Options {
 	}
 	if opts.Zoom <= 0 {
 		opts.Zoom = 1.0
+	}
+	if opts.IdleDimOpacity < 0 {
+		opts.IdleDimOpacity = 0
+	} else if opts.IdleDimOpacity > 1 {
+		opts.IdleDimOpacity = 1
 	}
 	if opts.APIPort <= 0 {
 		opts.APIPort = 8765

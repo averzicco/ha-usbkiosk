@@ -29,6 +29,7 @@ options:
   invert_brightness: false
   idle_dim_seconds: 60
   idle_dim_brightness: 4
+  idle_dim_opacity: 0.7
   idle_blank_seconds: 300
   dark_mode: true
   hide_cursor: true
@@ -52,6 +53,7 @@ schema:
   invert_brightness: bool
   idle_dim_seconds: int(0,86400)
   idle_dim_brightness: int(0,4)
+  idle_dim_opacity: float(0.0,1.0)
   idle_blank_seconds: int(0,86400)
   dark_mode: bool
   hide_cursor: bool
