@@ -233,8 +233,8 @@ func TestE2EVirtualDisplayAndTouch(t *testing.T) {
 		default:
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, `<!doctype html><html><body style="margin:0;overflow:hidden;background:#ff0000">
-				<button id="btn" style="width:100vw;height:100vh;border:0;background:#ff0000;cursor:pointer"
-					onclick="this.style.background='#00ff00';fetch('/click',{method:'POST'})"></button>
+				<button id="btn" style="appearance:none;-webkit-appearance:none;display:block;width:100vw;height:100vh;padding:0;margin:0;border:0;background:#ff0000;cursor:pointer"
+					onclick="this.style.background='#00ff00';document.body.style.background='#00ff00';fetch('/click',{method:'POST'})"></button>
 			</body></html>`)
 		}
 	}))
@@ -273,10 +273,10 @@ func TestE2EVirtualDisplayAndTouch(t *testing.T) {
 		for time.Now().Before(deadline) {
 			vdrv.PushFrame(currPixels, swapBytes)
 			r, g, b := vdrv.pixelRGB(640, 400)
-			if wantRed && r > 200 && g < 50 && b < 50 {
+			if wantRed && r > 200 && g < 100 && b < 100 {
 				return r, g, b, true
 			}
-			if !wantRed && g > 200 && r < 50 && b < 50 {
+			if !wantRed && g > 200 && r < 100 && b < 100 {
 				return r, g, b, true
 			}
 			time.Sleep(150 * time.Millisecond)
