@@ -39,9 +39,13 @@ A **Home Assistant OS (HAOS) App / Add-on** that drives **USB touchscreens** (st
 
 ## Example Home Assistant Automations (via MQTT Discovery)
 
+With the default `device_name` (`USB Kiosk Display`) — entity IDs update automatically if you rename the device:
+
 * **Night dimming:** At 22:00 set `number.usb_kiosk_display_brightness` to `4` (dimmest on MIMO); at 07:00 set to `1` (brightest).
 * **Motion wake:** When a room motion sensor triggers, turn on `switch.usb_kiosk_display_screen`.
 * **Doorbell camera popup:** Set `text.usb_kiosk_display_dashboard_url` to your camera dashboard for 30s, then switch back.
+
+For full configuration options, REST API `curl` examples, and troubleshooting, see [usbkiosk/DOCS.md](usbkiosk/DOCS.md).
 
 ## Security & Verification
 See [SECURITY.md](SECURITY.md) for verifying published images with `gh attestation verify` or `cosign verify`.

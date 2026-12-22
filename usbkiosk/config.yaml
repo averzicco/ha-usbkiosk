@@ -2,7 +2,7 @@ name: "USB Kiosk"
 version: "0.4.0"
 slug: "usbkiosk"
 image: "ghcr.io/averzicco/ha-usbkiosk-{arch}"
-description: "Pure-userspace Home Assistant kiosk for USB displays (DisplayLink DL-1x5 and extensible drivers) with zero kernel drivers, HID brightness, DPMS blanking, REST API, and MQTT Discovery."
+description: "Pure-userspace Home Assistant kiosk app for USB displays (DisplayLink DL-1x5) with zero kernel drivers, HID brightness, DPMS blanking, REST API, and MQTT Discovery."
 url: "https://github.com/averzicco/ha-usbkiosk"
 arch:
   - aarch64
@@ -34,7 +34,6 @@ options:
   hide_cursor: true
   fps: 20
   zoom: 1.0
-  api_port: 8765
   api_token: ""
   mqtt_enabled: true
   mqtt_host: ""
@@ -58,7 +57,6 @@ schema:
   hide_cursor: bool
   fps: int(1,30)
   zoom: float(0.5,3.0)
-  api_port: port
   api_token: password?
   mqtt_enabled: bool
   mqtt_host: str?
