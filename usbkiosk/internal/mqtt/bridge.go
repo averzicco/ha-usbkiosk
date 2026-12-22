@@ -123,9 +123,6 @@ func NewBridge(cfg Config, cb Callbacks) *Bridge {
 		prefix = "homeassistant"
 	}
 	cfg.DiscoveryPrefix = prefix
-	if cfg.Version == "" {
-		cfg.Version = "0.3.0"
-	}
 	slug := strings.Trim(nonAlnum.ReplaceAllString(strings.ToLower(cfg.DeviceName), "_"), "_")
 	if slug == "" {
 		slug = "usbkiosk"
@@ -207,13 +204,16 @@ func (b *Bridge) Stop() {
 }
 
 func (b *Bridge) deviceInfo() map[string]any {
-	return map[string]any{
+	info := map[string]any{
 		"identifiers":  []string{"ha_usbkiosk_" + b.nodeID},
 		"name":         b.cfg.DeviceName,
 		"manufacturer": "USB Kiosk",
 		"model":        b.cfg.ModelName,
-		"sw_version":   b.cfg.Version,
 	}
+	if b.cfg.Version != "" {
+		info["sw_version"] = b.cfg.Version
+	}
+	return info
 }
 
 func (b *Bridge) subscribeAndDiscover(pub Publisher) {
@@ -269,6 +269,7 @@ func (b *Bridge) subscribeAndDiscover(pub Publisher) {
 				"unique_id":          b.nodeID + "_reload",
 				"command_topic":      b.base + "/reload/set",
 				"icon":               "mdi:refresh",
+				"entity_category":    "config",
 				"availability_topic": b.availTopic,
 				"device":             dev,
 			},
@@ -281,6 +282,7 @@ func (b *Bridge) subscribeAndDiscover(pub Publisher) {
 				"state_topic":        b.base + "/url/state",
 				"command_topic":      b.base + "/url/set",
 				"icon":               "mdi:web",
+				"entity_category":    "config",
 				"availability_topic": b.availTopic,
 				"device":             dev,
 			},
@@ -294,6 +296,7 @@ func (b *Bridge) subscribeAndDiscover(pub Publisher) {
 				"payload_on":         "ON",
 				"payload_off":        "OFF",
 				"device_class":       "connectivity",
+				"entity_category":    "diagnostic",
 				"availability_topic": b.availTopic,
 				"device":             dev,
 			},

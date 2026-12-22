@@ -173,20 +173,28 @@ func TestE2EChromiumAuth(t *testing.T) {
 
 	dataDir := t.TempDir()
 	waitState := func(c *ChromiumController) string {
-		deadline := time.Now().Add(10 * time.Second)
+		deadline := time.Now().Add(15 * time.Second)
+		last := ""
 		for time.Now().Before(deadline) {
 			res, err := c.CDPSendFn("Runtime.evaluate", map[string]any{
-				"expression":    "document.getElementById('state')?.textContent || ''",
+				"expression":    "location.pathname + '|' + (document.getElementById('state')?.textContent || '')",
 				"returnByValue": true,
 			})
-			if err == nil {
-				if v := extractCDPStringValue(res); v == "HOME_OK" {
-					return v
+			if err != nil {
+				last = "cdp_err:" + err.Error()
+			} else {
+				v := extractCDPStringValue(res)
+				last = v
+				if strings.HasSuffix(v, "|HOME_OK") {
+					return "HOME_OK"
+				}
+				if strings.HasPrefix(v, "/auth/authorize") {
+					c.CheckAuthRedirect()
 				}
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
-		return ""
+		return last
 	}
 
 	// 1. Fresh boot

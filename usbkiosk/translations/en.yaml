@@ -1,0 +1,104 @@
+configuration:
+  url:
+    name: Dashboard URL
+    description: >-
+      Home Assistant dashboard URL to display in Chromium kiosk mode
+      (for example http://homeassistant.local:8123/dashboard-kiosk/0?kiosk).
+  ha_token:
+    name: Home Assistant Token
+    description: >-
+      Optional Long-Lived Access Token for automatic login without
+      trusted_networks or a keyboard. Recommended: create a dedicated
+      non-admin, Local access only user.
+  display_driver:
+    name: Display Driver
+    description: >-
+      USB display backend. Leave on "auto" (currently uses DisplayLink DL-1x5).
+  usb_vid:
+    name: USB Vendor ID
+    description: >-
+      Hex USB Vendor ID of the display (default "17e9" for DisplayLink).
+  usb_pid:
+    name: USB Product ID
+    description: >-
+      Optional hex USB Product ID (for example "416d"). Leave empty to
+      auto-detect any matching DL-1x5 display.
+  brightness:
+    name: Startup Brightness
+    description: >-
+      Initial backlight level on startup (0-4). Note: on the MIMO VUE HD,
+      1 is brightest and 4 is dimmest unless Invert Brightness is enabled.
+  invert_brightness:
+    name: Invert Brightness
+    description: >-
+      Flip the 0-4 brightness scale so 0 is dimmest and 4 is brightest.
+  idle_dim_seconds:
+    name: Idle Dim Delay (seconds)
+    description: >-
+      Seconds of touch inactivity before dimming to Idle Dim Brightness.
+      Set to 0 to disable dimming.
+  idle_dim_brightness:
+    name: Idle Dim Brightness
+    description: >-
+      Backlight level used while idle-dimmed (0-4).
+  idle_blank_seconds:
+    name: Idle Blank Delay (seconds)
+    description: >-
+      Seconds of touch inactivity before hardware DPMS blanking.
+      First tap wakes the display without clicking cards underneath.
+      Set to 0 to disable blanking.
+  dark_mode:
+    name: Dark Mode
+    description: >-
+      Force Chromium prefers-color-scheme: dark so Home Assistant uses its dark theme.
+  hide_cursor:
+    name: Hide Mouse Cursor
+    description: >-
+      Hide the X11 mouse pointer on the touchscreen using unclutter.
+  fps:
+    name: Max Frame Rate (FPS)
+    description: >-
+      Maximum screen refresh rate sent over USB (1-30). Higher values use more CPU.
+  zoom:
+    name: Browser Zoom
+    description: >-
+      Chromium page zoom factor (0.5-3.0).
+  api_token:
+    name: REST API Token
+    description: >-
+      Optional Bearer token required on all /api/* requests when the REST API
+      port is exposed on the LAN in the Network tab.
+  mqtt_enabled:
+    name: Enable MQTT Discovery
+    description: >-
+      Publish Home Assistant MQTT Discovery entities (Screen, Brightness,
+      Dashboard URL, Reload, and USB Display Connected).
+  mqtt_host:
+    name: MQTT Host (External Broker Only)
+    description: >-
+      Leave blank to auto-discover the HAOS Mosquitto app. Set only when
+      connecting to an external MQTT broker.
+  mqtt_port:
+    name: MQTT Port (External Broker Only)
+    description: >-
+      Port for an external MQTT broker (default 1883). Ignored when auto-discovering Mosquitto.
+  mqtt_username:
+    name: MQTT Username (External Broker Only)
+    description: >-
+      Username for an external MQTT broker. Ignored when auto-discovering Mosquitto.
+  mqtt_password:
+    name: MQTT Password (External Broker Only)
+    description: >-
+      Password for an external MQTT broker. Ignored when auto-discovering Mosquitto.
+  mqtt_prefix:
+    name: MQTT Discovery Prefix
+    description: >-
+      Home Assistant MQTT discovery topic prefix (default "homeassistant").
+  device_name:
+    name: Device Name
+    description: >-
+      Friendly name shown in Home Assistant MQTT Discovery. Entity IDs are derived from this name.
+network:
+  8765/tcp: >-
+    Optional local REST control API (disabled on LAN by default; assign a port
+    and set REST API Token to enable).
