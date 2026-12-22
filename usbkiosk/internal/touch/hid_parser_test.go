@@ -101,16 +101,16 @@ B: PROP=2
 }
 
 func TestScaleCoord(t *testing.T) {
-	if v := scaleCoord(0, 0, 3839, 1280); v != 0 {
+	if v := ScaleCoord(0, 0, 3839, 1280); v != 0 {
 		t.Fatalf("got %d, want 0", v)
 	}
-	if v := scaleCoord(3839, 0, 3839, 1280); v != 1279 {
+	if v := ScaleCoord(3839, 0, 3839, 1280); v != 1279 {
 		t.Fatalf("got %d, want 1279", v)
 	}
-	if v := scaleCoord(9999, 0, 3839, 1280); v != 1279 {
+	if v := ScaleCoord(9999, 0, 3839, 1280); v != 1279 {
 		t.Fatalf("expected clamped 1279, got %d", v)
 	}
-	if v := scaleCoord(-10, 0, 3839, 1280); v != 0 {
+	if v := ScaleCoord(-10, 0, 3839, 1280); v != 0 {
 		t.Fatalf("expected clamped 0, got %d", v)
 	}
 }
@@ -126,7 +126,7 @@ func (s *fakePointerSink) Button(_ uint, down bool) { s.buttons = append(s.butto
 func (s *fakePointerSink) Flush()                   { s.flushes++ }
 
 func TestTouchStateMachine(t *testing.T) {
-	var state touchState
+	var state TouchState
 	sink := &fakePointerSink{}
 	blanked := true
 	wakes := 0
@@ -136,7 +136,7 @@ func TestTouchStateMachine(t *testing.T) {
 	}
 
 	// Tap while blanked: wakes display, swallows press and drag until finger lift
-	state.apply(blanked, onWake, sink, 100, 200, true, true, true)
+	state.Apply(blanked, onWake, sink, 100, 200, true, true, true)
 	if wakes != 1 || blanked {
 		t.Fatalf("expected wake on blanked tap, wakes=%d blanked=%v", wakes, blanked)
 	}
@@ -145,21 +145,21 @@ func TestTouchStateMachine(t *testing.T) {
 	}
 
 	// Finger still held after wake: still swallowed
-	state.apply(blanked, onWake, sink, 110, 210, true, true, true)
+	state.Apply(blanked, onWake, sink, 110, 210, true, true, true)
 	if len(sink.moves) != 0 || len(sink.buttons) != 0 {
 		t.Fatalf("expected held finger to remain swallowed, got moves=%v buttons=%v", sink.moves, sink.buttons)
 	}
 
 	// Finger lifted: clears swallow state without injecting click
-	state.apply(blanked, onWake, sink, 110, 210, true, true, false)
+	state.Apply(blanked, onWake, sink, 110, 210, true, true, false)
 	if len(sink.buttons) != 0 {
 		t.Fatalf("expected lift after wake to stay swallowed, got buttons=%v", sink.buttons)
 	}
 
 	// Next tap while awake: injects move + press + drag + release
-	state.apply(blanked, onWake, sink, 300, 400, true, true, true)
-	state.apply(blanked, onWake, sink, 320, 410, true, true, true)
-	state.apply(blanked, onWake, sink, 320, 410, true, true, false)
+	state.Apply(blanked, onWake, sink, 300, 400, true, true, true)
+	state.Apply(blanked, onWake, sink, 320, 410, true, true, true)
+	state.Apply(blanked, onWake, sink, 320, 410, true, true, false)
 	if len(sink.moves) != 3 || len(sink.buttons) != 2 || !sink.buttons[0] || sink.buttons[1] {
 		t.Fatalf("unexpected normal tap sequence: moves=%v buttons=%v", sink.moves, sink.buttons)
 	}

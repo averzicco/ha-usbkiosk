@@ -120,7 +120,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 	}
 }
 
-func scaleCoord(raw, minV, maxV, size int) int {
+func ScaleCoord(raw, minV, maxV, size int) int {
 	if maxV <= minV {
 		return 0
 	}
@@ -134,18 +134,22 @@ func scaleCoord(raw, minV, maxV, size int) int {
 	return v
 }
 
-type pointerSink interface {
+// PointerSink receives translated pointer movement and button events (e.g. XTestClient).
+type PointerSink interface {
 	Move(x, y int)
 	Button(button uint, down bool)
 	Flush()
 }
 
-type touchState struct {
+// TouchState tracks tap-to-wake and active contact state shared by evdev and USB HID paths.
+type TouchState struct {
 	touchDown      bool
 	swallowUntilUp bool
 }
 
-func (s *touchState) apply(blanked bool, onWake func(), sink pointerSink, x, y int, moved, hasTip, tip bool) {
+// Apply processes one touch event, waking a blanked display and swallowing the wake gesture
+// until the finger lifts so underlying UI controls are not accidentally clicked.
+func (s *TouchState) Apply(blanked bool, onWake func(), sink PointerSink, x, y int, moved, hasTip, tip bool) {
 	if blanked {
 		if hasTip && tip {
 			onWake()
@@ -185,7 +189,7 @@ func (f *Forwarder) serveUSBHID(ctx context.Context, vid, pid uint16, xtest *XTe
 		minY, maxY = 0, 4095
 	}
 
-	var state touchState
+	var state TouchState
 
 	for ctx.Err() == nil {
 		tip, rawX, rawY, ok, err := dev.ReadEvent(200)
@@ -198,9 +202,9 @@ func (f *Forwarder) serveUSBHID(ctx context.Context, vid, pid uint16, xtest *XTe
 		}
 
 		f.onActivity()
-		curX := scaleCoord(rawX, minX, maxX, f.drv.Width())
-		curY := scaleCoord(rawY, minY, maxY, f.drv.Height())
-		state.apply(f.drv.Blanked(), f.onWake, xtest, curX, curY, true, true, tip)
+		curX := ScaleCoord(rawX, minX, maxX, f.drv.Width())
+		curY := ScaleCoord(rawY, minY, maxY, f.drv.Height())
+		state.Apply(f.drv.Blanked(), f.onWake, xtest, curX, curY, true, true, tip)
 	}
 	return true
 }
@@ -234,7 +238,7 @@ func (f *Forwarder) serveEvdev(ctx context.Context, cand *EvdevCandidate, xtest 
 	evSize := int(unsafe.Sizeof(inputEvent{}))
 	buf := make([]byte, evSize*32)
 	curX, curY := f.drv.Width()/2, f.drv.Height()/2
-	var state touchState
+	var state TouchState
 	hasPendingDown := false
 	pendingDown := false
 	moved := false
@@ -263,10 +267,10 @@ func (f *Forwarder) serveEvdev(ctx context.Context, cand *EvdevCandidate, xtest 
 			switch etype {
 			case evAbs:
 				if code == absX || code == absMTX {
-					curX = scaleCoord(val, minX, maxX, w)
+					curX = ScaleCoord(val, minX, maxX, w)
 					moved = true
 				} else if code == absY || code == absMTY {
-					curY = scaleCoord(val, minY, maxY, h)
+					curY = ScaleCoord(val, minY, maxY, h)
 					moved = true
 				}
 			case evKey:
@@ -276,7 +280,7 @@ func (f *Forwarder) serveEvdev(ctx context.Context, cand *EvdevCandidate, xtest 
 				}
 			case evSyn:
 				if code == 0 {
-					state.apply(f.drv.Blanked(), f.onWake, xtest, curX, curY, moved, hasPendingDown, pendingDown)
+					state.Apply(f.drv.Blanked(), f.onWake, xtest, curX, curY, moved, hasPendingDown, pendingDown)
 					hasPendingDown = false
 					moved = false
 				}
