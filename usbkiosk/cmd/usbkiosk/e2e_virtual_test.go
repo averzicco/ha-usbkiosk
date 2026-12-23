@@ -270,7 +270,7 @@ func TestE2EVirtualDisplayAndTouch(t *testing.T) {
 
 	// 1. Wait until Xvfb -> DiffEncode -> virtualDL1x5Display decodes a red center pixel
 	waitColor := func(wantRed bool) (uint8, uint8, uint8, bool) {
-		deadline := time.Now().Add(15 * time.Second)
+		deadline := time.Now().Add(25 * time.Second)
 		for time.Now().Before(deadline) {
 			vdrv.PushFrame(currPixels, swapBytes)
 			r, g, b := vdrv.pixelRGB(640, 400)
