@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.3
+- Mark `Screen` and `Brightness` MQTT Discovery entities as `unavailable` when no USB display is connected (`availability_mode: "all"` requiring both app `online` and `usb_connected == ON`), while keeping `USB Display Connected` online to report disconnection.
+
 ## 0.4.2
 - Add configurable `idle_dim_opacity` (default `0.7`) software black overlay in Chromium via CDP (`pointer-events:none`) that stacks on top of hardware HID dimming for deeper dimming on panels with coarse backlight steps.
 - Push a solid-black DL-1x5 RL16 frame before sending `reg 0x1F = 0x04` on `SetBlank(true)` so panels that ignore sync powerdown turn black instead of freezing the last image; force a full redraw on wake.
