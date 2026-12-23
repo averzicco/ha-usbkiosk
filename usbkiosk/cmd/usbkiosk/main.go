@@ -30,7 +30,7 @@ var (
 	fbDir      = "/tmp/xvfb_usbkiosk"
 )
 
-const appVersion = "0.4.2"
+const appVersion = "0.4.3"
 
 func isAllowedURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
