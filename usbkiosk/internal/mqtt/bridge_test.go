@@ -3,6 +3,7 @@ package mqtt
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	paho "github.com/eclipse/paho.mqtt.golang"
@@ -64,6 +65,20 @@ func TestMQTTDiscoveryAndCommands(t *testing.T) {
 	} {
 		if _, ok := fp.published[topic]; !ok {
 			t.Errorf("missing expected MQTT topic %s", topic)
+		}
+	}
+
+	// Screen and Brightness require both app online and USB display connected
+	for _, topic := range []string{
+		"homeassistant/switch/hallway_kiosk/screen/config",
+		"homeassistant/number/hallway_kiosk/brightness/config",
+	} {
+		cfg := fp.published[topic]
+		if !strings.Contains(cfg, `"availability_mode":"all"`) || !strings.Contains(cfg, "usb_connected/state") {
+			t.Errorf("expected combined availability on %s, got %s", topic, cfg)
+		}
+		if strings.Contains(cfg, `"availability_topic"`) {
+			t.Errorf("unexpected singular availability_topic on %s: %s", topic, cfg)
 		}
 	}
 

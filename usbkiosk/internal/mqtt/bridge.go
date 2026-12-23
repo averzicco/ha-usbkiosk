@@ -225,6 +225,19 @@ func (b *Bridge) subscribeAndDiscover(pub Publisher) {
 	pub.Subscribe(b.base+"/url/set", 0, handler)
 	pub.Subscribe(b.base+"/reload/set", 0, handler)
 
+	displayAvail := []map[string]string{
+		{
+			"topic":                 b.availTopic,
+			"payload_available":     "online",
+			"payload_not_available": "offline",
+		},
+		{
+			"topic":                 b.base + "/usb_connected/state",
+			"payload_available":     "ON",
+			"payload_not_available": "OFF",
+		},
+	}
+
 	dev := b.deviceInfo()
 	type entity struct {
 		component string
@@ -235,31 +248,33 @@ func (b *Bridge) subscribeAndDiscover(pub Publisher) {
 		{
 			"switch", "screen",
 			map[string]any{
-				"name":               "Screen",
-				"unique_id":          b.nodeID + "_screen",
-				"state_topic":        b.base + "/screen/state",
-				"command_topic":      b.base + "/screen/set",
-				"payload_on":         "ON",
-				"payload_off":        "OFF",
-				"icon":               "mdi:monitor",
-				"availability_topic": b.availTopic,
-				"device":             dev,
+				"name":              "Screen",
+				"unique_id":         b.nodeID + "_screen",
+				"state_topic":       b.base + "/screen/state",
+				"command_topic":     b.base + "/screen/set",
+				"payload_on":        "ON",
+				"payload_off":       "OFF",
+				"icon":              "mdi:monitor",
+				"availability":      displayAvail,
+				"availability_mode": "all",
+				"device":            dev,
 			},
 		},
 		{
 			"number", "brightness",
 			map[string]any{
-				"name":               "Brightness",
-				"unique_id":          b.nodeID + "_brightness",
-				"state_topic":        b.base + "/brightness/state",
-				"command_topic":      b.base + "/brightness/set",
-				"min":                0,
-				"max":                b.cfg.MaxBrightness,
-				"step":               1,
-				"mode":               "slider",
-				"icon":               "mdi:brightness-6",
-				"availability_topic": b.availTopic,
-				"device":             dev,
+				"name":              "Brightness",
+				"unique_id":         b.nodeID + "_brightness",
+				"state_topic":       b.base + "/brightness/state",
+				"command_topic":     b.base + "/brightness/set",
+				"min":               0,
+				"max":               b.cfg.MaxBrightness,
+				"step":              1,
+				"mode":              "slider",
+				"icon":              "mdi:brightness-6",
+				"availability":      displayAvail,
+				"availability_mode": "all",
+				"device":            dev,
 			},
 		},
 		{
